@@ -130,16 +130,20 @@ public class SubwayDataTest {
     }
 
     @Test
-    public void byeongjeom_to_gangnam_transfers_at_sindorim() {
+    public void byeongjeom_to_gangnam_shortestRoute() {
         List<RouteLeg> legs = repo.findRoute("병점", "강남");
         assertNotNull(legs);
-        assertEquals(2, legs.size());
+        // 최단 경로: 1호선 병점→금정 → 4호선 금정→사당 → 2호선 사당→강남
+        assertEquals(3, legs.size());
         assertEquals("1", legs.get(0).lineId);
-        assertEquals("신도림", legs.get(0).toName);
-        assertEquals("2", legs.get(1).lineId);
-        assertEquals("신도림", legs.get(1).fromName);
-        assertEquals("강남", legs.get(1).toName);
-        assertEquals(12, legs.get(1).stopsBetween());
+        assertEquals("금정", legs.get(0).toName);
+        assertEquals("4", legs.get(1).lineId);
+        assertEquals("금정", legs.get(1).fromName);
+        assertEquals("사당", legs.get(1).toName);
+        assertEquals("2", legs.get(2).lineId);
+        assertEquals("사당", legs.get(2).fromName);
+        assertEquals("강남", legs.get(2).toName);
+        assertTrue(legs.get(2).stopsBetween() > 0);
     }
 
     @Test

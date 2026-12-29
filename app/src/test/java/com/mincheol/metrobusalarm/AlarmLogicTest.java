@@ -69,9 +69,20 @@ public class AlarmLogicTest {
         int alight = 3;
         AlarmLogic.Progress p1 = AlarmLogic.routeProgress(stops, latAtKm(1.0), 127.0); // B역(2역 전)
         assertTrue(AlarmLogic.shouldTriggerByProgress(p1, alight, 2));
-        assertFalse(AlarmLogic.shouldTriggerByProgress(p1, alight, 3));
-        AlarmLogic.Progress p0 = AlarmLogic.routeProgress(stops, latAtKm(0.1), 127.0); // A역 출발 직후(3역 전)
+        // 3역 전 기준: 3개 역짜리 구간에서는 출발역(0)이 3역 전 → 출발 직후에도 발화
+        assertTrue(AlarmLogic.shouldTriggerByProgress(p1, alight, 3));
+        AlarmLogic.Progress p0 = AlarmLogic.routeProgress(stops, latAtKm(0.1), 127.0);
         assertTrue(AlarmLogic.shouldTriggerByProgress(p0, alight, 3));
+
+        // 4개 역짜리 구간(A-B-C-D-E, alight=4)에서 3역 전은 index 1(B) → 그 전에는 발화하지 않음
+        double step = 1000.0 / 110540.0;
+        List<StopPoint> five = new ArrayList<>();
+        String[] names = {"A", "B", "C", "D", "E"};
+        for (int i = 0; i < 5; i++) five.add(new StopPoint(names[i], 37.5 - i * step, 127.0, "i" + i));
+        AlarmLogic.Progress half = AlarmLogic.routeProgress(five, latAtKm(0.5), 127.0);
+        assertFalse(AlarmLogic.shouldTriggerByProgress(half, 4, 3));
+        AlarmLogic.Progress atB = AlarmLogic.routeProgress(five, latAtKm(0.9), 127.0);
+        assertTrue(AlarmLogic.shouldTriggerByProgress(atB, 4, 3));
     }
 
     @Test

@@ -28,7 +28,7 @@ import java.util.Set;
  * 수도권 지하철 노선·역 데이터(assets/subway_data.json)와 최소환승·최단 경로 탐색(Dijkstra).
  */
 public class SubwayRepository {
-    private static final double TRANSFER_PENALTY_SEC = 90.0;
+    private static final double TRANSFER_PENALTY_SEC = 500.0; // 환승 1회를 약 8분 비용으로 계산(최소환승 우선)
     private static SubwayRepository instance;
 
     public static class StationInfo {
@@ -212,7 +212,7 @@ public class SubwayRepository {
         if (a != null && b != null && a.lat != 0.0 && b.lat != 0.0) {
             meters = haversineMeters(a.lat, a.lng, b.lat, b.lng);
         }
-        double sec = Math.max(45.0, meters / 10.0); // 약 36km/h 가정
+        double sec = 60.0 + meters / 12.0; // 정차 1분 + 약 43km/h 주행
         List<Edge> list = adj.get(from);
         if (list == null) {
             list = new ArrayList<>();
@@ -265,14 +265,15 @@ public class SubwayRepository {
         String q = query.trim().replace(" ", "");
         if (q.endsWith("역") && q.length() > 1) q = q.substring(0, q.length() - 1);
         if (q.isEmpty()) return result;
+        final String fq = q;
         for (StationInfo s : ordered) {
-            if (s.name.replace(" ", "").contains(q)) result.add(s);
+            if (s.name.replace(" ", "").contains(fq)) result.add(s);
         }
         Collections.sort(result, new Comparator<StationInfo>() {
             @Override
             public int compare(StationInfo a, StationInfo b) {
-                boolean ap = a.name.startsWith(q);
-                boolean bp = b.name.startsWith(q);
+                boolean ap = a.name.startsWith(fq);
+                boolean bp = b.name.startsWith(fq);
                 if (ap != bp) return ap ? -1 : 1;
                 if (a.name.length() != b.name.length()) return a.name.length() - b.name.length();
                 return a.name.compareTo(b.name);
