@@ -22,7 +22,7 @@
 ### 🚌 버스
 - **경기도 GBIS**(`busarrivalservice/v2`, `busrouteservice/v2`, `busstationservice/v2`, `buslocationservice/v2`) + **서울시 버스**(`arrive`, `busRouteInfo`, `stationinfo`, `buspos`) — 공공데이터포털 인증키 1개
 - 정류장 이름/번호 검색(온라인 + 기본 목록 90곳: 병점·수원 OSM), **내 주변 정류장 자동 탐색**, **정류장 직접 등록**(이름·ID/ARS·위도·경도, 현재 위치 자동 입력)
-- 노선 선택 → 경유 정류소 순서에서 하차 정류장 선택 → 구간의 모든 정류장 좌표로 N정류장 전 판단
+- 노선 선택(정류장 도착정보 또는 노선번호로 경기도 GBIS·서울 버스 검색) → 경유 정류소 순서에서 하차 정류장 선택 → 구간의 모든 정류장 좌표로 N정류장 전 판단
 - 실시간 도착정보(`locationNo1`/`predictTime`)와 GPS 반경(120/200/350m)을 이중 확인
 - 키가 없어도 기본/직접 등록 정류장 + **GPS 반경 지오펜스**로 하차 알림 동작
 

@@ -1295,7 +1295,7 @@ public class MainActivity extends AppCompatActivity {
         box.addView(et, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         new AlertDialog.Builder(this)
                 .setTitle("노선번호로 버스 경유 정류소 찾기")
-                .setMessage("승차 정류장: " + boardStop.name + "\n서울시 버스 API(경유 정류소)로 노선을 찾아 하차 정류장을 선택합니다.")
+                .setMessage("승차 정류장: " + boardStop.name + "\n경기도 GBIS·서울시 버스에서 노선을 찾아 경유 정류소 중 하차 정류장을 선택합니다.")
                 .setView(box)
                 .setPositiveButton("검색", new android.content.DialogInterface.OnClickListener() {
                     @Override
@@ -1309,31 +1309,60 @@ public class MainActivity extends AppCompatActivity {
                 .show();
     }
 
+    private static class RouteCandidate {
+        String source; // GBIS | SEOUL
+        String id;
+        String name;
+        String desc;
+        BusApi.SeoulRoute seoulRoute;
+        BusApi.GbisRoute gbisRoute;
+    }
+
     private void searchSeoulRoutesAndPick(final BusStop boardStop, final String routeName) {
-        busStatus.setText("서울 버스 노선 '" + routeName + "'을 찾는 중…");
+        busStatus.setText("노선 '" + routeName + "'을 찾는 중… (경기도 · 서울)");
         new Thread(new Runnable() {
             @Override
             public void run() {
-                List<BusApi.SeoulRoute> routes = null;
-                String err = null;
+                final List<RouteCandidate> cands = new ArrayList<>();
+                StringBuilder errs = new StringBuilder();
                 try {
-                    routes = BusApi.searchSeoulRoutes(prefs.getDataKey(), routeName);
+                    for (BusApi.GbisRoute g : BusApi.searchGbisRoutes(prefs.getDataKey(), routeName)) {
+                        RouteCandidate c = new RouteCandidate();
+                        c.source = "GBIS";
+                        c.id = g.routeId;
+                        c.name = g.routeName;
+                        c.gbisRoute = g;
+                        c.desc = "경기도 · " + g.routeTypeName + (g.startStationName.isEmpty() ? "" : " · " + g.startStationName + " ↔ " + g.endStationName);
+                        cands.add(c);
+                    }
                 } catch (Exception e) {
-                    err = e.getMessage();
+                    errs.append("경기: ").append(e.getMessage()).append(" ");
                 }
-                final List<BusApi.SeoulRoute> froutes = routes;
-                final String ferr = err;
+                try {
+                    for (BusApi.SeoulRoute r : BusApi.searchSeoulRoutes(prefs.getDataKey(), routeName)) {
+                        RouteCandidate c = new RouteCandidate();
+                        c.source = "SEOUL";
+                        c.id = r.busRouteId;
+                        c.name = r.busRouteNm;
+                        c.seoulRoute = r;
+                        c.desc = "서울 · " + r.busRouteAbrv;
+                        cands.add(c);
+                    }
+                } catch (Exception e) {
+                    errs.append("서울: ").append(e.getMessage());
+                }
+                final String ferr = errs.toString().trim();
                 runOnUiThread(new Runnable() {
                     @Override
                     public void run() {
-                        if (froutes == null || froutes.isEmpty()) {
-                            busStatus.setText("노선을 찾지 못했습니다." + (ferr == null ? "" : " (" + ferr + ")"));
+                        if (cands.isEmpty()) {
+                            busStatus.setText("노선을 찾지 못했습니다." + (ferr.isEmpty() ? "" : " (" + ferr + ")"));
                             Toast.makeText(MainActivity.this, "노선을 찾지 못했습니다", Toast.LENGTH_SHORT).show();
                             return;
                         }
-                        final List<BusApi.SeoulRoute> show = froutes.size() > 30 ? froutes.subList(0, 30) : froutes;
+                        final List<RouteCandidate> show = cands.size() > 40 ? cands.subList(0, 40) : cands;
                         List<String> labels = new ArrayList<>();
-                        for (BusApi.SeoulRoute r : show) labels.add(r.busRouteNm + "  ·  " + r.busRouteAbrv);
+                        for (RouteCandidate c : show) labels.add(c.name + "  ·  " + c.desc);
                         AlertDialog.Builder b = new AlertDialog.Builder(MainActivity.this);
                         b.setTitle("노선 선택 (" + show.size() + "개)");
                         b.setAdapter(makeTextAdapter(labels), new android.content.DialogInterface.OnClickListener() {
@@ -1341,7 +1370,17 @@ public class MainActivity extends AppCompatActivity {
                             public void onClick(android.content.DialogInterface dialog, int which) {
                                 if (which < 0 || which >= show.size()) return;
                                 dialog.dismiss();
-                                loadSeoulRouteStations(boardStop, show.get(which));
+                                RouteCandidate c = show.get(which);
+                                if ("GBIS".equals(c.source)) {
+                                    BusApi.BusArrival arr = new BusApi.BusArrival();
+                                    arr.routeId = c.gbisRoute.routeId;
+                                    arr.routeName = c.gbisRoute.routeName;
+                                    arr.routeTypeCd = c.gbisRoute.routeTypeCd;
+                                    arr.routeDestName = c.gbisRoute.endStationName;
+                                    showGbisRouteFlow(boardStop, arr);
+                                } else {
+                                    loadSeoulRouteStations(boardStop, c.seoulRoute);
+                                }
                             }
                         });
                         b.setNegativeButton("취소", null);

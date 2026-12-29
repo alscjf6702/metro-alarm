@@ -72,6 +72,16 @@ public class BusApi {
         public String routeType = "";
     }
 
+    public static class GbisRoute {
+        public String routeId = "";
+        public String routeName = "";
+        public String startStationName = "";
+        public String endStationName = "";
+        public String regionName = "";
+        public String routeTypeName = "";
+        public int routeTypeCd = 13;
+    }
+
     public static class SeoulArrival {
         public String arrmsg1 = "";
         public String arrmsg2 = "";
@@ -233,6 +243,28 @@ public class BusApi {
         a.predictTimeSec1 = o.optInt("predictTimeSec1", -1);
         a.locationNo1 = o.optInt("locationNo1", -1);
         return a;
+    }
+
+    /** 경기도 노선번호 목록조회 (getBusRouteListv2). */
+    public static List<GbisRoute> searchGbisRoutes(String key, String keyword) throws Exception {
+        String url = GBIS + "busrouteservice/v2/getBusRouteListv2?format=json&serviceKey=" + encKey(key)
+                + "&keyword=" + enc(keyword);
+        JSONArray arr = gbisItems(SeoulSubwayApi.httpGet(url));
+        List<GbisRoute> list = new ArrayList<>();
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject o = arr.optJSONObject(i);
+            if (o == null) continue;
+            GbisRoute r = new GbisRoute();
+            r.routeId = o.optString("routeId", "");
+            r.routeName = o.optString("routeName", "");
+            r.routeTypeCd = o.optInt("routeTypeCd", 13);
+            r.routeTypeName = o.optString("routeTypeName", "");
+            r.startStationName = o.optString("startStationName", "");
+            r.endStationName = o.optString("endStationName", "");
+            r.regionName = o.optString("regionName", "");
+            list.add(r);
+        }
+        return list;
     }
 
     public static List<RouteStation> getGbisRouteStations(String key, String routeId) throws Exception {
