@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg">#0A0F1E</color>
+    <color name="bg_deep">#070B16</color>
+    <color name="card">#121A2E</color>
+    <color name="card2">#1A2440</color>
+    <color name="stroke">#26314F</color>
+    <color name="text_primary">#F2F6FF</color>
+    <color name="text_secondary">#9AA8C7</color>
+    <color name="accent">#3D7BFF</color>
+    <color name="accent_dark">#2A5FD0</color>
+    <color name="accent2">#00C2A8</color>
+    <color name="warn">#FFB020</color>
+    <color name="danger">#FF5A6E</color>
+    <color name="white">#FFFFFF</color>
+    <color name="ok">#42D392</color>
+    <color name="tab_on">#22355F</color>
+    <color name="transparent">#00000000</color>
+    <color name="chip">#1E2B4A</color>
+</resources>

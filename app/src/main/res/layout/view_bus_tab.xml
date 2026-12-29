@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/busPanel"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:clipToPadding="false"
+    android:fillViewport="true"
+    android:scrollbars="none"
+    android:visibility="gone">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingBottom="28dp">
+
+        <LinearLayout style="@style/MetroCard"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <TextView
+                style="@style/SectionTitle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="🚌 버스 정류장·노선 찾기" />
+
+            <TextView
+                style="@style/Label"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:lineSpacingExtra="2dp"
+                android:text="경기도(화성·병점·수원 등) GBIS와 서울시 버스를 지원합니다. 공공데이터포털 키가 있으면 정류장·노선·실시간 버스 위치를 불러오고, 키가 없어도 기본 정류장 목록과 GPS 반경(지오펜스)으로 하차 알림이 동작합니다." />
+
+            <Button
+                android:id="@+id/busSearchStopBtn"
+                style="@style/BtnPrimary"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:text="정류장 이름 / 번호로 검색" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/busNearbyBtn"
+                    style="@style/BtnSecondary"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="내 주변 정류장" />
+
+                <Button
+                    android:id="@+id/busManualBtn"
+                    style="@style/BtnSecondary"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginLeft="8dp"
+                    android:layout_weight="1"
+                    android:text="정류장 직접 등록" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/busStatus"
+                style="@style/Label"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:lineSpacingExtra="2dp"
+                android:text="정류장을 선택하면 경유 노선을 불러옵니다." />
+        </LinearLayout>
+
+        <LinearLayout style="@style/MetroCard"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <TextView
+                style="@style/SectionTitle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="사용 순서" />
+
+            <TextView
+                style="@style/Label"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:lineSpacingExtra="3dp"
+                android:text="① 승차 정류장 선택\n② 경유 노선 선택 (또는 노선번호 직접 입력)\n③ 하차 정류장 선택 → '내 경로'에 버스 구간 추가\n④ 지하철 탭에서 이어지는 지하철 구간을 추가하면 버스 ↔ 지하철 통합 환승 알림이 됩니다.\n\n예: [버스: 병점역후문 → 병점역] → [1호선: 병점 → 서울]" />
+
+            <TextView
+                android:id="@+id/busKeyNotice"
+                style="@style/Label"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:textColor="@color/warn"
+                android:visibility="gone" />
+        </LinearLayout>
+    </LinearLayout>
+</ScrollView>

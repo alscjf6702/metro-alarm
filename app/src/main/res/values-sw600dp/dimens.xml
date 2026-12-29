@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="screen_pad">24dp</dimen>
+    <dimen name="screen_pad_h">32dp</dimen>
+    <dimen name="header_title">28sp</dimen>
+    <dimen name="content_top">16dp</dimen>
+</resources>

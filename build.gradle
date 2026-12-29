@@ -1,0 +1,5 @@
+// 타고내림 알림 (Metro & Bus Alarm) v2.0 — 루트 빌드 스크립트
+// AGP 8.10.1 + Gradle 8.11.1 + JDK 17 · compileSdk/targetSdk 36
+plugins {
+    id 'com.android.application' version '8.10.1' apply false
+}

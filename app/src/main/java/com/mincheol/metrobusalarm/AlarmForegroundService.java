@@ -1,0 +1,747 @@
+package com.mincheol.metrobusalarm;
+
+import android.Manifest;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.pm.ServiceInfo;
+import android.location.Location;
+import android.location.LocationListener;
+import android.location.LocationManager;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+
+import androidx.core.app.NotificationCompat;
+import androidx.core.content.ContextCompat;
+
+import com.mincheol.metrobusalarm.core.AlarmLogic;
+import com.mincheol.metrobusalarm.core.AlarmState;
+import com.mincheol.metrobusalarm.core.AudioAlertPlayer;
+import com.mincheol.metrobusalarm.data.AppPrefs;
+import com.mincheol.metrobusalarm.data.SubwayRepository;
+import com.mincheol.metrobusalarm.model.RouteLeg;
+import com.mincheol.metrobusalarm.model.RoutePlan;
+import com.mincheol.metrobusalarm.model.StopPoint;
+import com.mincheol.metrobusalarm.net.BusApi;
+import com.mincheol.metrobusalarm.net.SeoulSubwayApi;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Foreground Service: 화면이 꺼져 있거나 음악/영상 재생 중에도
+ * GPS + 실시간 API(지하철 서울 열린데이터광장 / 버스 공공데이터포털) 이중 확인으로
+ * 환승역·도착역(정류장) 알림을 이어폰 TTS + 진동으로 보낸다.
+ */
+public class AlarmForegroundService extends Service {
+    public static final String ACTION_START = "com.mincheol.metrobusalarm.action.START";
+    public static final String ACTION_STOP = "com.mincheol.metrobusalarm.action.STOP";
+    public static final String ACTION_DISMISS = "com.mincheol.metrobusalarm.action.DISMISS";
+    public static final String ACTION_NEXT_LEG = "com.mincheol.metrobusalarm.action.NEXT_LEG";
+    public static final String EXTRA_PLAN = "extra_plan_json";
+
+    private static final String CH_MONITOR = "metro_monitor";
+    private static final String CH_ALARM = "metro_alarm";
+    private static final int NOTIF_MONITOR = 1001;
+    private static final int NOTIF_ALARM = 1002;
+    private static final long TICK_MS = 2000L;
+    private static final long LIVE_POLL_MS = 15000L;
+
+    private static class LiveResult {
+        boolean hasIdx = false;
+        double idx = -1;
+        boolean express = false;
+        boolean busLive = false;
+        int busLocationNo = -1;
+        String text = "";
+        long timeMs = 0L;
+    }
+
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private AppPrefs prefs;
+    private SubwayRepository repo;
+    private AudioAlertPlayer player;
+    private NotificationManager nm;
+    private LocationManager lm;
+
+    private RoutePlan plan;
+    private int legIndex = 0;
+    private boolean alarming = false;
+    private boolean fired = false;
+    private boolean livePolling = false;
+    private long lastLivePollMs = 0L;
+    private volatile LiveResult live;
+    private Location lastLoc;
+    private long lastLocTimeMs = 0L;
+    private String lastNotifText = "";
+    private String statusLine = "위치를 확인하는 중…";
+    private boolean startedForeground = false;
+
+    private final Runnable tickRunnable = new Runnable() {
+        @Override
+        public void run() {
+            try {
+                tick();
+            } catch (Exception ignored) {
+            }
+            if (plan != null) handler.postDelayed(this, TICK_MS);
+        }
+    };
+
+    private final LocationListener locListener = new LocationListener() {
+        @Override
+        public void onLocationChanged(Location location) {
+            if (location != null) {
+                lastLoc = location;
+                lastLocTimeMs = System.currentTimeMillis();
+            }
+        }
+
+        @Override
+        public void onStatusChanged(String provider, int status, Bundle extras) {
+        }
+
+        @Override
+        public void onProviderEnabled(String provider) {
+        }
+
+        @Override
+        public void onProviderDisabled(String provider) {
+        }
+    };
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        prefs = new AppPrefs(this);
+        repo = SubwayRepository.get(this);
+        player = new AudioAlertPlayer(this);
+        nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        lm = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
+        createChannels();
+    }
+
+    private void createChannels() {
+        if (Build.VERSION.SDK_INT >= 26 && nm != null) {
+            NotificationChannel mon = new NotificationChannel(CH_MONITOR, getString(R.string.channel_monitor_name), NotificationManager.IMPORTANCE_LOW);
+            mon.setDescription(getString(R.string.channel_monitor_desc));
+            mon.setShowBadge(false);
+            mon.setSound(null, null);
+            mon.enableVibration(false);
+            mon.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+            nm.createNotificationChannel(mon);
+
+            NotificationChannel alarm = new NotificationChannel(CH_ALARM, getString(R.string.channel_alarm_name), NotificationManager.IMPORTANCE_HIGH);
+            alarm.setDescription(getString(R.string.channel_alarm_desc));
+            alarm.setSound(null, null); // 소리는 TTS·ToneGenerator로 직접 재생
+            alarm.enableVibration(false); // 진동은 Vibrator로 직접 제어
+            alarm.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+            nm.createNotificationChannel(alarm);
+        }
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        String action = intent == null ? ACTION_START : intent.getAction();
+        if (ACTION_STOP.equals(action)) {
+            stopEverything();
+            return START_NOT_STICKY;
+        }
+        if (ACTION_DISMISS.equals(action)) {
+            dismissAlarm();
+            return START_NOT_STICKY;
+        }
+        if (ACTION_NEXT_LEG.equals(action)) {
+            goNextLeg(false);
+            return START_NOT_STICKY;
+        }
+
+        String json = intent == null ? null : intent.getStringExtra(EXTRA_PLAN);
+        RoutePlan p = RoutePlan.fromJson(json);
+        if (p == null || p.legs.isEmpty()) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        plan = p;
+        legIndex = 0;
+        alarming = false;
+        fired = false;
+        live = null;
+        lastLivePollMs = 0L;
+        livePolling = false;
+        lastNotifText = "";
+        statusLine = "출발 준비 중…";
+        lastLoc = null;
+        lastLocTimeMs = 0L;
+
+        AlarmState.running = true;
+        AlarmState.legCount = plan.legs.size();
+        AlarmState.legIndex = 0;
+        AlarmState.title = plan.shortTitle();
+        AlarmState.alarming = false;
+        AlarmState.status = statusLine;
+        AlarmState.live = "";
+
+        startForegroundCompat(buildMonitorNotification(statusLine));
+        startLocationUpdates();
+        handler.removeCallbacks(tickRunnable);
+        handler.postDelayed(tickRunnable, 800L);
+        return START_NOT_STICKY;
+    }
+
+    private boolean hasLocationPermission() {
+        return ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                || ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void startForegroundCompat(Notification notification) {
+        try {
+            if (Build.VERSION.SDK_INT >= 29 && hasLocationPermission()) {
+                startForeground(NOTIF_MONITOR, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
+            } else {
+                startForeground(NOTIF_MONITOR, notification);
+            }
+            startedForeground = true;
+        } catch (Exception e) {
+            try {
+                startForeground(NOTIF_MONITOR, notification);
+                startedForeground = true;
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private void startLocationUpdates() {
+        if (lm == null || !hasLocationPermission()) return;
+        try {
+            Location l = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER);
+            if (l == null) l = lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER);
+            if (l != null) {
+                lastLoc = l;
+                lastLocTimeMs = System.currentTimeMillis();
+            }
+        } catch (Exception ignored) {
+        }
+        try {
+            lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 2000L, 0f, locListener, Looper.getMainLooper());
+        } catch (Exception ignored) {
+        }
+        try {
+            lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 5000L, 0f, locListener, Looper.getMainLooper());
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void stopLocationUpdates() {
+        if (lm == null) return;
+        try {
+            lm.removeUpdates(locListener);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private PendingIntent servicePendingIntent(String action, int requestCode) {
+        Intent i = new Intent(this, AlarmForegroundService.class).setAction(action);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= 23) flags |= PendingIntent.FLAG_IMMUTABLE;
+        return PendingIntent.getService(this, requestCode, i, flags);
+    }
+
+    private PendingIntent contentPendingIntent() {
+        Intent i = new Intent(this, MainActivity.class);
+        i.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= 23) flags |= PendingIntent.FLAG_IMMUTABLE;
+        return PendingIntent.getActivity(this, 0, i, flags);
+    }
+
+    private Notification buildMonitorNotification(String text) {
+        String title = "하차 알림 감시 중 · " + (plan == null ? "" : plan.shortTitle());
+        NotificationCompat.Builder b = new NotificationCompat.Builder(this, CH_MONITOR)
+                .setSmallIcon(R.drawable.ic_stat_alarm)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setStyle(new NotificationCompat.BigTextStyle().bigText(text))
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setShowWhen(false)
+                .setCategory(NotificationCompat.CATEGORY_NAVIGATION)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setColor(0xFF3D7BFF)
+                .setContentIntent(contentPendingIntent())
+                .addAction(R.drawable.ic_stat_alarm, getString(R.string.action_dismiss), servicePendingIntent(ACTION_DISMISS, 11))
+                .addAction(R.drawable.ic_stat_alarm, getString(R.string.action_next_leg), servicePendingIntent(ACTION_NEXT_LEG, 12))
+                .addAction(R.drawable.ic_stat_alarm, getString(R.string.action_stop), servicePendingIntent(ACTION_STOP, 13));
+        return b.build();
+    }
+
+    private void buildAlarmNotification(String title, String speech, boolean hasNextLeg) {
+        NotificationCompat.Builder b = new NotificationCompat.Builder(this, CH_ALARM)
+                .setSmallIcon(R.drawable.ic_stat_alarm)
+                .setContentTitle(title)
+                .setContentText(speech)
+                .setStyle(new NotificationCompat.BigTextStyle().bigText(speech))
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setDefaults(0)
+                .setOngoing(true)
+                .setCategory(NotificationCompat.CATEGORY_ALARM)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setColor(0xFFFFB020)
+                .setContentIntent(contentPendingIntent())
+                .addAction(R.drawable.ic_stat_alarm, getString(R.string.action_dismiss), servicePendingIntent(ACTION_DISMISS, 21));
+        if (hasNextLeg) {
+            b.addAction(R.drawable.ic_stat_alarm, getString(R.string.action_next_leg), servicePendingIntent(ACTION_NEXT_LEG, 22));
+        }
+        b.addAction(R.drawable.ic_stat_alarm, getString(R.string.action_stop), servicePendingIntent(ACTION_STOP, 23));
+        if (nm != null) nm.notify(NOTIF_ALARM, b.build());
+    }
+
+    private void updateMonitorNotification(String text) {
+        if (!startedForeground) return;
+        if (text == null) text = "";
+        if (text.equals(lastNotifText)) return;
+        lastNotifText = text;
+        if (nm != null) nm.notify(NOTIF_MONITOR, buildMonitorNotification(text));
+    }
+
+    private boolean hasFreshFix() {
+        return lastLoc != null && (System.currentTimeMillis() - lastLocTimeMs) < 120000L;
+    }
+
+    private double fixLat() {
+        return hasFreshFix() ? lastLoc.getLatitude() : 0.0;
+    }
+
+    private double fixLng() {
+        return hasFreshFix() ? lastLoc.getLongitude() : 0.0;
+    }
+
+    private static int indexOfStop(RouteLeg leg, String name) {
+        if (name == null) return -1;
+        String n = name.trim();
+        for (int i = 0; i < leg.stops.size(); i++) {
+            StopPoint s = leg.stops.get(i);
+            if (s.name.equals(n) || s.name.equals(n + "역") || (n.endsWith("역") && s.name.equals(n.substring(0, n.length() - 1)))) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private void tick() {
+        if (plan == null) return;
+        if (legIndex >= plan.legs.size()) {
+            stopEverything();
+            return;
+        }
+        final RouteLeg leg = plan.legs.get(legIndex);
+        final boolean lastLeg = legIndex == plan.legs.size() - 1;
+        final int threshold = lastLeg ? prefs.getDestThreshold() : prefs.getTransferThreshold();
+        final double radius = leg.isBus() ? prefs.getBusRadius() : prefs.getSubwayRadius();
+        final boolean hasFix = hasFreshFix();
+        final double lat = fixLat();
+        final double lng = fixLng();
+        final AlarmLogic.Progress prog = hasFix ? AlarmLogic.routeProgress(leg.stops, lat, lng) : null;
+
+        // 실시간 API 폴링 (15초 간격, 백그라운드 스레드)
+        long now = System.currentTimeMillis();
+        if (!alarming && now - lastLivePollMs > LIVE_POLL_MS && !livePolling) {
+            startLivePoll(leg, prog, legIndex);
+        }
+
+        if (alarming) {
+            // 자동 전환 옵션: 환승역 도착이 확인되면 다음 구간으로 넘어간다
+            if (prefs.isAutoNextLeg() && !lastLeg) {
+                boolean arrived = false;
+                if (hasFix && leg.toLat != 0.0) {
+                    arrived = SubwayRepository.haversineMeters(lat, lng, leg.toLat, leg.toLng) <= radius * 1.2;
+                }
+                if (!arrived && prog != null && prog.valid && prog.index >= leg.alightIndex() - 0.05) {
+                    arrived = true;
+                }
+                if (arrived) {
+                    goNextLeg(true);
+                    return;
+                }
+            }
+            AlarmState.status = statusLine;
+            return;
+        }
+        if (fired) {
+            statusLine = "🔕 알람이 꺼졌습니다. " + (lastLeg ? "'종료'를 누르면 감시를 끝냅니다." : "'다음 구간 시작'을 누르면 다음 구간을 감시합니다.");
+            updateMonitorNotification(statusLine);
+            AlarmState.status = statusLine;
+            return;
+        }
+
+        boolean trigger = false;
+        String currentText = "";
+        String targetText = "";
+        int alight = leg.alightIndex();
+
+        if (!leg.isBus()) {
+            // ---------------- 지하철 ----------------
+            boolean liveIdxOk = live != null && live.hasIdx && (now - live.timeMs) < 60000L;
+            double gpsIdx = (prog != null && prog.valid) ? prog.index : -1.0;
+            double curIdx = -1.0;
+            if (liveIdxOk) {
+                if (gpsIdx < 0) {
+                    curIdx = live.idx;
+                } else if (Math.abs(live.idx - gpsIdx) > 2.0) {
+                    // GPS가 터널 등에서 표류하거나 실시간 위치와 크게 어긋나면 실시간 열차 위치를 신뢰
+                    curIdx = live.idx;
+                } else {
+                    curIdx = (gpsIdx + live.idx) / 2.0;
+                }
+            } else {
+                curIdx = gpsIdx;
+            }
+            boolean expressMode = liveIdxOk && live.express;
+            if (expressMode) {
+                int triggerStop = AlarmLogic.expressTriggerIndex(leg, threshold);
+                if (triggerStop >= 0) {
+                    boolean byProg = curIdx >= 0 && curIdx >= triggerStop - 0.15;
+                    boolean byGeo = hasFix && SubwayRepository.haversineMeters(lat, lng, leg.stops.get(triggerStop).lat, leg.stops.get(triggerStop).lng) <= radius;
+                    trigger = byProg || byGeo;
+                    targetText = leg.stops.get(triggerStop).name + "역 (급행 " + threshold + "역 전)";
+                } else {
+                    expressMode = false;
+                }
+            }
+            if (!expressMode) {
+                int triggerIdx = Math.min(leg.stops.size() - 1, AlarmLogic.triggerStopIndex(alight, threshold));
+                AlarmLogic.Progress lp = new AlarmLogic.Progress();
+                lp.valid = curIdx >= 0;
+                lp.index = curIdx;
+                boolean byProg = lp.valid && AlarmLogic.shouldTriggerByProgress(lp, alight, threshold);
+                boolean byGeo = hasFix && AlarmLogic.shouldTriggerByGeofence(leg.stops, lat, lng, alight, threshold, radius);
+                trigger = byProg || byGeo;
+                targetText = leg.stops.get(triggerIdx).name + "역 (" + threshold + "역 전)";
+            }
+            if (curIdx >= 0) {
+                int i = Math.max(0, Math.min(leg.stops.size() - 1, (int) Math.floor(curIdx)));
+                double frac = curIdx - i;
+                if (frac > 0.25 && frac < 0.8 && i + 1 < leg.stops.size()) {
+                    currentText = leg.stops.get(i).name + " → " + leg.stops.get(i + 1).name + " 이동 중";
+                } else {
+                    currentText = leg.stops.get(i).name + " 부근";
+                }
+            } else {
+                currentText = hasFix ? "경로에서 벗어남" : "위치 확인 중";
+            }
+            if (hasFix && prog != null && prog.valid && !expressMode) {
+                // 정상 진행
+            }
+        } else {
+            // ---------------- 버스 ----------------
+            boolean geoAlight = hasFix && AlarmLogic.withinAlightRadius(leg, lat, lng, radius);
+            boolean geoBefore = hasFix && leg.stops.size() >= 3
+                    && AlarmLogic.shouldTriggerByGeofence(leg.stops, lat, lng, alight, threshold, radius);
+            boolean progTrig = false;
+            if (prog != null && prog.valid) {
+                if (leg.stops.size() >= 3) {
+                    progTrig = AlarmLogic.shouldTriggerByProgress(prog, alight, threshold);
+                } else {
+                    // 정류장 순서 정보가 없는 GPS 전용 모드: 하차 정류장 반경 도달 시 발화
+                    progTrig = false;
+                }
+            }
+            boolean liveTrig = live != null && live.busLive && live.busLocationNo >= 0
+                    && live.busLocationNo <= threshold && (now - live.timeMs) < 45000L;
+            boolean liveOk = liveTrig && (!hasFix || SubwayRepository.haversineMeters(lat, lng, leg.toLat, leg.toLng) <= 3500);
+            trigger = geoAlight || geoBefore || progTrig || liveOk;
+
+            int trigIdx = Math.min(leg.stops.size() - 1, AlarmLogic.triggerStopIndex(alight, threshold));
+            if (leg.stops.size() >= 3) {
+                targetText = leg.stops.get(trigIdx).name + " 정류장 (" + threshold + "정류장 전)";
+            } else {
+                targetText = leg.toName + " 정류장 (반경 " + (int) radius + "m)";
+            }
+            if (hasFix && leg.toLat != 0.0) {
+                double d = SubwayRepository.haversineMeters(lat, lng, leg.toLat, leg.toLng);
+                currentText = "하차 정류장까지 " + (d >= 1000 ? String.format("%.1fkm", d / 1000.0) : Math.round(d) + "m");
+            } else {
+                currentText = "위치 확인 중";
+            }
+        }
+
+        StringBuilder status = new StringBuilder();
+        status.append(leg.lineLabel()).append(" ").append(leg.fromName).append(" → ").append(leg.toName).append("\n");
+        if (!currentText.isEmpty()) status.append("현재: ").append(currentText).append(" · ");
+        status.append("다음 알림: ").append(targetText);
+        if (!leg.isBus() && !prefs.getSeoulKey().isEmpty()) {
+            status.append("\n").append(live != null && live.text != null && !live.text.isEmpty() ? live.text : "실시간 확인 중…");
+        } else if (leg.isBus() && !prefs.getDataKey().isEmpty()) {
+            status.append("\n").append(live != null && live.text != null && !live.text.isEmpty() ? live.text : "실시간 확인 중…");
+        } else {
+            status.append("\nGPS 지오펜스 단독 모드 (API 키 없음)");
+        }
+        statusLine = status.toString();
+        updateMonitorNotification(statusLine);
+        AlarmState.status = statusLine;
+        AlarmState.live = live == null ? "" : (live.text == null ? "" : live.text);
+        AlarmState.legIndex = legIndex;
+        AlarmState.legCount = plan.legs.size();
+        AlarmState.title = plan.shortTitle();
+        AlarmState.alarming = false;
+
+        if (trigger) {
+            fireAlarm(leg, lastLeg, threshold);
+        }
+    }
+
+    private void fireAlarm(RouteLeg leg, boolean lastLeg, int threshold) {
+        alarming = true;
+        fired = true;
+        RouteLeg nextLeg = lastLeg ? null : plan.legs.get(legIndex + 1);
+        String speech = AlarmLogic.buildAnnouncement(!lastLeg, threshold, leg.toName, leg.isBus(), nextLeg);
+        player.play(speech, prefs.isTtsEnabled(), prefs.isRepeatVibrate(), prefs.isSoundWithoutEarphones());
+        String title;
+        if (lastLeg) {
+            title = leg.isBus() ? "하차 정류장 · " + leg.toName : "도착역 · " + leg.toName + "역";
+        } else {
+            title = leg.isBus() ? "환승 정류장 · " + leg.toName : "환승역 · " + leg.toName + "역";
+        }
+        buildAlarmNotification(title, speech, !lastLeg);
+        statusLine = "🔔 " + speech;
+        updateMonitorNotification(statusLine);
+        AlarmState.status = statusLine;
+        AlarmState.alarming = true;
+    }
+
+    private void dismissAlarm() {
+        player.stop();
+        alarming = false;
+        if (nm != null) nm.cancel(NOTIF_ALARM);
+        if (plan == null) {
+            stopEverything();
+            return;
+        }
+        if (legIndex >= plan.legs.size() - 1) {
+            stopEverything();
+            return;
+        }
+        // 환승 알림만 끈 상태 → '다음 구간 시작'을 기다리며 감시 유지
+        statusLine = "🔕 알람이 꺼졌습니다. '다음 구간 시작'을 누르면 다음 구간을 감시합니다.";
+        updateMonitorNotification(statusLine);
+        AlarmState.status = statusLine;
+        AlarmState.alarming = false;
+    }
+
+    private void goNextLeg(boolean auto) {
+        player.stop();
+        alarming = false;
+        if (nm != null) nm.cancel(NOTIF_ALARM);
+        if (plan == null || legIndex + 1 >= plan.legs.size()) {
+            stopEverything();
+            return;
+        }
+        legIndex++;
+        fired = false;
+        live = null;
+        lastLivePollMs = 0L;
+        livePolling = false;
+        lastNotifText = "";
+        AlarmState.legIndex = legIndex;
+        AlarmState.alarming = false;
+        String nextName = plan.legs.get(legIndex).lineLabel();
+        if (auto) {
+            String speech = "다음 구간을 시작합니다. " + nextName + " " + plan.legs.get(legIndex).fromName + "에서 " + plan.legs.get(legIndex).toName + "까지 안내합니다.";
+            player.play(speech, prefs.isTtsEnabled(), false, prefs.isSoundWithoutEarphones());
+        }
+        statusLine = "▶ 다음 구간 감시를 시작합니다 · " + plan.legs.get(legIndex).lineLabel() + " " + plan.legs.get(legIndex).fromName + " → " + plan.legs.get(legIndex).toName;
+        updateMonitorNotification(statusLine);
+        AlarmState.status = statusLine;
+    }
+
+    private void stopEverything() {
+        handler.removeCallbacks(tickRunnable);
+        stopLocationUpdates();
+        try {
+            player.stop();
+        } catch (Exception ignored) {
+        }
+        if (nm != null) {
+            nm.cancel(NOTIF_ALARM);
+            nm.cancel(NOTIF_MONITOR);
+        }
+        plan = null;
+        alarming = false;
+        fired = false;
+        AlarmState.running = false;
+        AlarmState.alarming = false;
+        AlarmState.status = "";
+        AlarmState.live = "";
+        AlarmState.title = "";
+        startedForeground = false;
+        stopForeground(true);
+        stopSelf();
+    }
+
+    // ---------------- 실시간 API ----------------
+
+    private void startLivePoll(final RouteLeg leg, final AlarmLogic.Progress prog, final int legIdxAtStart) {
+        lastLivePollMs = System.currentTimeMillis();
+        livePolling = true;
+        final String seoulKey = prefs.getSeoulKey();
+        final String dataKey = prefs.getDataKey();
+        final double gpsIdx = (prog != null && prog.valid) ? prog.index : -1.0;
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                LiveResult res = null;
+                try {
+                    if (leg.isBus()) {
+                        if (!dataKey.isEmpty()) res = pollBusLive(dataKey, leg);
+                    } else {
+                        if (!seoulKey.isEmpty() && leg.subwayId > 0) res = pollSubwayLive(seoulKey, leg, gpsIdx);
+                    }
+                } catch (Exception e) {
+                    res = new LiveResult();
+                    res.timeMs = System.currentTimeMillis();
+                    res.text = "실시간 연결 실패 · GPS 기준 (" + shortMsg(e) + ")";
+                }
+                final LiveResult fr = res;
+                handler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        livePolling = false;
+                        if (fr != null && legIdxAtStart == legIndex) {
+                            live = fr;
+                        }
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private static String shortMsg(Exception e) {
+        String m = e.getMessage();
+        if (m == null) m = e.getClass().getSimpleName();
+        return m.length() > 40 ? m.substring(0, 40) + "…" : m;
+    }
+
+    private LiveResult pollSubwayLive(String key, RouteLeg leg, double gpsIdx) throws Exception {
+        List<SeoulSubwayApi.TrainPos> trains = SeoulSubwayApi.getPositions(key, leg.apiLineName);
+        SeoulSubwayApi.TrainPos best = null;
+        int bestIdx = -1;
+        double bestDiff = Double.MAX_VALUE;
+        int alight = leg.alightIndex();
+        for (SeoulSubwayApi.TrainPos t : trains) {
+            int idx = indexOfStop(leg, t.statnNm);
+            if (idx < 0) continue;
+            // 진행 방향 검증: 다음 역(statnTnm)이 경로상 뒤쪽이면 반대 방향 열차
+            int nextIdx = indexOfStop(leg, t.statnTnm);
+            if (nextIdx >= 0 && nextIdx < idx) continue;
+            double diff;
+            if (gpsIdx >= 0) {
+                diff = Math.abs(idx - gpsIdx);
+            } else {
+                // GPS가 없으면 도착역에 가장 가까운(가장 진행된) 열차를 후보로
+                diff = (idx <= alight) ? (alight - idx) : 1000.0 + idx;
+            }
+            if (diff < bestDiff) {
+                bestDiff = diff;
+                best = t;
+                bestIdx = idx;
+            }
+        }
+        LiveResult r = new LiveResult();
+        r.timeMs = System.currentTimeMillis();
+        if (best == null) {
+            r.text = "실시간: 위치가 일치하는 열차 없음 · GPS 기준";
+            return r;
+        }
+        r.hasIdx = true;
+        r.idx = bestIdx + ("2".equals(best.trainSttus) ? 0.5 : 0.0);
+
+        // 교차 확인: 다음 역 도착정보에서 같은 열차번호의 종류(급행/일반)와 종착역 확인
+        String typeText = "";
+        try {
+            int nextIdx = Math.min(alight, bestIdx + 1);
+            if (nextIdx >= 0 && nextIdx < leg.stops.size()) {
+                List<SeoulSubwayApi.Arrival> arr = SeoulSubwayApi.getArrivals(key, leg.stops.get(nextIdx).name);
+                for (SeoulSubwayApi.Arrival a : arr) {
+                    boolean sameTrain = a.btrainNo != null && !a.btrainNo.isEmpty() && a.btrainNo.equals(best.trainNo);
+                    boolean sameLine = leg.subwayId == 0 || String.valueOf(leg.subwayId).equals(a.subwayId);
+                    if (sameTrain && sameLine) {
+                        r.express = a.isExpress();
+                        typeText = " · " + a.typeLabel() + (a.bstatnNm.isEmpty() ? "" : " · " + a.bstatnNm + "행");
+                        break;
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        r.text = "실시간 열차 " + best.trainNo + " · " + best.statnNm + " " + best.statusLabel() + typeText;
+        return r;
+    }
+
+    private LiveResult pollBusLive(String key, RouteLeg leg) {
+        LiveResult r = new LiveResult();
+        r.timeMs = System.currentTimeMillis();
+        if (leg.routeId == null || leg.routeId.isEmpty() || leg.toId == null || leg.toId.isEmpty() || leg.staOrder <= 0) {
+            return null;
+        }
+        try {
+            if ("SEOUL".equals(leg.routeSource)) {
+                BusApi.SeoulArrival a = BusApi.getSeoulArrival(key, leg.toId, leg.routeId, leg.staOrder);
+                if (a == null) {
+                    r.text = "실시간: 도착 예정 버스 없음 · GPS 기준";
+                    return r;
+                }
+                r.busLive = true;
+                int threshold = prefs.getTransferThreshold();
+                if (a.isArrive1 == 1) r.busLocationNo = 0;
+                else if (a.traTime1 >= 0 && a.traTime1 <= threshold * 2) r.busLocationNo = threshold;
+                else r.busLocationNo = 99;
+                r.text = "실시간 " + a.arrmsg1 + (a.stationNm1.isEmpty() ? "" : " · 현재 " + a.stationNm1 + " 부근");
+            } else {
+                BusApi.BusArrival a = BusApi.getGbisArrivalItem(key, leg.toId, leg.routeId, leg.staOrder);
+                if (a == null) {
+                    r.text = "실시간: 도착 예정 버스 없음 · GPS 기준";
+                    return r;
+                }
+                r.busLive = true;
+                r.busLocationNo = a.locationNo1;
+                StringBuilder sb = new StringBuilder("실시간 ");
+                sb.append(a.routeName);
+                if (a.predictTime1 >= 0) sb.append(" · ").append(a.predictTime1).append("분 후");
+                else if (a.predictTimeSec1 >= 0) sb.append(" · ").append(a.predictTimeSec1 / 60).append("분 후");
+                if (a.locationNo1 >= 0) sb.append(" · ").append(a.locationNo1).append("정류장 전");
+                if (!a.stationNm1.isEmpty()) sb.append(" (").append(a.stationNm1).append(")");
+                if ("STOP".equals(a.flag)) sb.append(" · 운행종료");
+                r.text = sb.toString();
+            }
+        } catch (Exception e) {
+            r.text = "실시간 연결 실패 · GPS 기준 (" + shortMsg(e) + ")";
+        }
+        return r;
+    }
+
+    @Override
+    public void onDestroy() {
+        handler.removeCallbacks(tickRunnable);
+        stopLocationUpdates();
+        try {
+            player.release();
+        } catch (Exception ignored) {
+        }
+        AlarmState.running = false;
+        AlarmState.alarming = false;
+        super.onDestroy();
+    }
+
+    @Override
+    public IBinder onBind(Intent intent) {
+        return null;
+    }
+}

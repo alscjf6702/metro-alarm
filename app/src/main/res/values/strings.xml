@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">타고내림 알림</string>
+    <string name="app_subtitle">수도권 지하철 · 버스 통합 이어폰 하차 알림</string>
+    <string name="channel_monitor_name">알림 감시 중</string>
+    <string name="channel_monitor_desc">하차·환승 알림을 위해 위치를 감시하는 동안 표시되는 알림</string>
+    <string name="channel_alarm_name">하차·환승 알림</string>
+    <string name="channel_alarm_desc">이어폰으로 음성 안내를 보내는 알림</string>
+    <string name="action_dismiss">알람 끄기</string>
+    <string name="action_next_leg">다음 구간 시작</string>
+    <string name="action_stop">알림 종료</string>
+</resources>
