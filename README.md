@@ -1,11 +1,11 @@
-# 타고내림 알림 (Metro & Bus Alarm) v2.2
+# 타고내림 알림 (Metro & Bus Alarm) v2.3
 
 수도권 **지하철 + 버스 + 통합 환승** 이어폰 하차 알림 앱 (Android, Java 네이티브).
 화면이 꺼져 있거나 유튜브·음악을 이어폰으로 듣는 중에도 Foreground Service가 위치를 감시하고,
 환승역/도착역(정류장) **1·2·3역(정류장) 전**에 AudioFocus ducking + 한국어 TTS + 알림음 + 짧은 진동으로 알려 줍니다.
 
-- 패키지: `com.mincheol.metrobusalarm` · versionName `2.2` (versionCode 22) · minSdk 24 / targetSdk 36
-- APK: `downloads/metro-alarm/MetroBusAlarm-v2.2.apk` (GitHub Actions artifact 이름 `metro-bus-alarm-debug-apk`)
+- 패키지: `com.mincheol.metrobusalarm` · versionName `2.3` (versionCode 23) · minSdk 24 / targetSdk 36
+- APK: `downloads/metro-alarm/MetroBusAlarm-v2.3.apk` (GitHub Actions artifact 이름 `metro-bus-alarm-debug-apk`)
 - 저장소: https://github.com/alscjf6702/metro-alarm
 
 ## 주요 기능
@@ -19,16 +19,22 @@
   - 실시간 열차 위치로 GPS가 끊기는 지하 구간을 보완, 다음 역 도착정보에서 같은 열차번호의 `btrainSttus`(급행/일반)를 교차 확인해 **급행이면 급행 정차역 기준으로 남은 역 수**를 다시 계산
   - 키가 없거나 지하/네트워크 오류 시 **GPS + 역 좌표 지오펜스(250/400/600m)**만으로 동작
 
-### 🚆 내 열차 (v2.2)
+### 🚆 내 열차 (v2.3)
 - **인터랙티브 수도권 전체 노선도** (`MetroMapView`, 커스텀 Canvas): 25개 노선 · 656역 좌표를 다크 테마로 표시
+  - v2.3: 지도가 화면의 60~70% 이상(최소 **420dp**, 그보다 짧은 화면에서는 스크롤)을 차지하도록 내 열차 탭을 전면 압축
+    - 내 열차 탭에서는 상단 감시 배너가 **컴팩트 1줄 상태 바**(감시 상태 · `군포역 도착 중 · 도착역까지 약 12분 (6정거장)` · 미니 `끄기`/`종료`)로 바뀌고, 제목 영역도 축소
+    - `내 열차 · 실시간 남은 시간` 카드는 **2줄 요약 카드**(`📡 현재 위치` / `⏱ 환승·도착까지 남은 시간`)로 압축
+  - **⛶ 전체 화면** 버튼: 상단 얇은 반투명 바(`군포역 도착 중 · 도착역까지 약 12분` + `✕ 닫기`, 뒤로 가기로도 닫힘)만 남기고 화면 100%를 노선도로 표시
   - 핀치 줌 + 드래그 이동 + 노선 필터 칩(전체 / 내 노선 / 노선별) + `내 열차로 포커스` · `전체 보기`
+  - **초기 줌 자동 포커스** (`MapFocusWindow`): 내 열차(현재 역) 주변 약 5~8개 역(경로 구간 포함)이 한눈에 들어오는 줌 레벨로 자동 맞춤 — 드래그/확대하면 자동 포커스 잠시 해제, `내 열차로 포커스`로 다시 켜짐
+  - **라벨 겹침 개선**: 역명 라벨은 이미 그린 라벨·내 열차 마커 영역과 겹치면 건너뛰고, `내 열차` 라벨은 마커 위쪽(공간이 없으면 아래쪽)에 둥근 어두운 배경 필(pill)로 또렷하게 표시
   - 현재 내 경로 구간(탑승 노선·환승역·도착역)은 밝게 하이라이트, 나머지 노선은 은은하게
-  - 탭한 역 이름·환승 노선 표시
-- **내 열차 위치 실시간 마커**: 서울 `realtimePosition` + GPS 하이브리드, 노선도 위 펄스 애니메이션 마커와 `현재 위치: 1호선 영등포역 → 신도림 방향 이동 중` 문구
-  - 경로 시작 전/GPS 없음: `경로를 시작하거나 GPS를 켜면 내 열차 위치가 표시돼요` 안내 (노선도 탐색은 자유)
+  - 탭한 역 이름·환승 노선은 지도 위 하단 칩으로 표시(4초 뒤 자동 숨김)
+- **내 열차 위치 실시간 마커**: 서울 `realtimePosition` + GPS 하이브리드, 노선도 위 펄스 애니메이션 마커
+- **기준 역 통일(v2.3)** (`PositionResolver`): 실시간 열차 위치(예: 0680 열차 `군포 도착`)와 GPS 자동 매칭(예: `명학역`)이 다르면 **더 진행된 역(군포)** 하나를 기준으로 삼아 `현재 위치 반영` 문구 · ETA/남은 정거장 · 현재 역 하이라이트 · 지도 마커가 모두 같은 역 기준으로 100% 일치
 - **환승역·도착역까지 남은 시간 카운트다운** (`EtaCalculator`): `환승역까지 약 N분 (X정거장)` · `도착역까지 약 M분 (Y정거장)`
   - 남은 정거장 × 역간 소요시간(일반 2분 · 급행 1.75분 · 버스 1분) + 환승 도보 여유 3분 30초, 이미 환승을 지났으면 `환승 완료` 표시
-  - 내 열차 화면 상단 카드와 진행 중 알림 배너에 크게 표시
+- **배너 중복 문구 제거(v2.3)** (`StatusFormatter`): 상태 본문 / `⏱` ETA / `📍 현재 위치 반영` 줄이 배너·모니터 알림에서 각각 정확히 1번만 표시
 
 ### 📍 현재 위치 자동 매칭 (v2.2)
 - 경로를 시작하거나 진행 중일 때 GPS 위치로 **경로의 모든 구간 역(정류장)을 비교**해 가장 가까운 역(1.5km 이내)을 자동 선택 (`RouteAutoMatcher`)
@@ -44,6 +50,11 @@
 
 ### 🚌 버스
 - **경기도 GBIS**(`busarrivalservice/v2`, `busrouteservice/v2`, `busstationservice/v2`, `buslocationservice/v2`) + **서울시 버스**(`arrive`, `busRouteInfo`, `stationinfo`, `buspos`) — 공공데이터포털 인증키 1개
+- **🗺️ 지도에서 찾기 (v2.3)**: 버스 탭의 `🗺️ 지도에서 찾기` 버튼 → **유료 지도 API 키 없이** 내장 WebView + **OpenStreetMap 타일**(`https://tile.openstreetmap.org/{z}/{x}/{y}.png`)로 정류장 지도를 표시
+  - 외부 CDN 없이 자체 경량 캔버스 지도(핀·라벨·내 위치·격자)로 그리며, 타일이 차단/오프라인이어도 내장·검색·주변 정류장이 점과 라벨로 보이는 **폴백 캔버스**로 계속 동작
+  - 내장 정류장 90곳 + 직접 등록 정류장 + **현재 위치/지도 중심 주변 정류장**(경기 `getBusStationAroundListv2` · 서울 `getStationByPos`) + 이름 검색 결과(GBIS·서울)를 핀으로 표시
+  - 핀 탭 → 정류장명 · 번호(ARS/ID) · **`🚏 출발로 선택` / `🏁 도착으로 선택`** 카드 → 버스 탭 선택 값으로 바로 반영
+  - 검색어 입력(정류장명), `＋`/`−` 확대·축소(핀치도 지원), `◎ 내 위치` 이동, Edge-to-Edge 인셋 적용
 - 정류장 이름/번호 검색(온라인 + 기본 목록 90곳: 병점·수원 OSM), **내 주변 정류장 자동 탐색**, **정류장 직접 등록**(이름·ID/ARS·위도·경도, 현재 위치 자동 입력)
 - 노선 선택(정류장 도착정보 또는 노선번호로 경기도 GBIS·서울 버스 검색) → 경유 정류소 순서에서 하차 정류장 선택 → 구간의 모든 정류장 좌표로 N정류장 전 판단
 - 실시간 도착정보(`locationNo1`/`predictTime`)와 GPS 반경(120/200/350m)을 이중 확인
@@ -80,9 +91,18 @@ SEOUL_SUBWAY_API_KEY="$SEOUL_SUBWAY_API_KEY" PUBLIC_DATA_BUS_API_KEY="$PUBLIC_DA
   gradle testDebugUnitTest assembleDebug --no-daemon
 ```
 - `BuildConfig.DEFAULT_SEOUL_SUBWAY_API_KEY` / `DEFAULT_PUBLIC_DATA_BUS_API_KEY` 에 주입되고, 값이 있으면 `HAS_SEOUL_SUBWAY_KEY` / `HAS_PUBLIC_DATA_BUS_KEY` 불리언도 true가 된다. 환경변수가 없으면 빈 문자열 → GitHub CI 빌드에는 키가 포함되지 않는다.
-- 단위테스트 71개 (기존 43 + v2.2 신규 28: `RouteAutoMatcherTest` 16 · `EtaCalculatorTest` 7 · `BuildConfigAndApiTest` 5)
+- 단위테스트 **86개** (v2.2까지 71 + v2.3 신규 15: `RegressionV23Test` — 배너 중복 제거 · 실시간 역 기준 ETA 정합성 · 노선도 포커스 범위 · 레이아웃/버스지도 회귀)
 - GitHub Actions 워크플로: `ci/build-apk.yml` → 저장소의 `.github/workflows/build-apk.yml`로 복사하면 푸시 시 자동으로 유닛테스트 + APK 빌드 + artifact 업로드(`metro-bus-alarm-debug-apk`).
   (현재 GitHub App 토큰에 `workflows` 권한이 없어 `.github/workflows` 경로는 API로 커밋할 수 없어 `ci/`에 보관함)
+
+## v2.3 변경 사항
+- **내 열차 탭 레이아웃 전면 개편**: 감시 중 배너를 컴팩트 1줄 상태 바(감시 상태 · 위치/남은 시간 요약 · 미니 끄기/종료)로, 남은 시간 카드를 2줄 요약 카드로 압축하고 지도(`MetroMapView`)가 화면의 60~70% 이상(최소 420dp)을 차지하도록 조정. `activity_main`(접힘)과 `layout-sw600dp`(펼침) 모두 대응.
+- **⛶ 전체 화면 노선도**: 상단 얇은 반투명 바(`군포역 도착 중 · 도착역까지 약 12분` + `✕ 닫기`)만 남기고 화면 전체를 노선도로 표시. 뒤로 가기로 닫힘.
+- **초기 줌·라벨 겹침 개선**: `MapFocusWindow`로 내 열차 주변 약 5~8개 역 자동 포커스(자동 팔로우, 드래그/줌 시 해제), 역명 라벨 충돌 검사, `내 열차` 라벨을 둥근 어두운 배경 필로 마커 위쪽에 표시.
+- **상단 배너 중복 문구 제거**: 상태 본문(`AlarmState.status`)에서 ETA·위치 반영 줄을 분리하고 `StatusFormatter`가 배너 전용 줄과 모니터 알림에서 각각 정확히 1번씩만 조합.
+- **실시간 열차 위치 vs GPS 매칭 기준 통일**: `PositionResolver`가 실시간 `realtimePosition` 역과 GPS 자동 매칭 역 중 더 진행된 쪽(예: 명학역 vs 군포역 → 군포역)을 기준으로 삼아 `현재 위치 반영`, ETA/남은 정거장, 현재 역 하이라이트, 내 열차 마커·문구가 모두 같은 역 기준으로 일치.
+- **버스 정류장 지도 찾기**: 버스 탭 `🗺️ 지도에서 찾기` → `BusMapActivity`(WebView + OpenStreetMap 타일 + 오프라인 폴백 캔버스). 내장 90곳·직접 등록·주변(`getBusStationAroundListv2`·`getStationByPos`)·검색 결과 핀, 핀 탭 → `출발로 선택`/`도착으로 선택`. 서울 위치 기반 주변 정류장 `BusApi.getSeoulAround` 추가.
+- `versionName "2.3"` · `versionCode 23`.
 
 ## v2.2 변경 사항
 - **API 키 2종 내장**: `SEOUL_SUBWAY_API_KEY` · `PUBLIC_DATA_BUS_API_KEY`를 빌드 시 `BuildConfig` 기본값으로 주입해 개인용 APK에 내장(사용자가 설정에서 저장한 키가 있으면 그 키 우선, 설정 화면에는 키 원문 없이 상태만 표시).

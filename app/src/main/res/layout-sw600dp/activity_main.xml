@@ -9,9 +9,10 @@
     android:paddingRight="@dimen/screen_pad_h">
 
     <LinearLayout
+        android:id="@+id/headerBar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="14dp"
+        android:layout_marginTop="10dp"
         android:gravity="center_vertical"
         android:orientation="horizontal">
 
@@ -22,6 +23,7 @@
             android:orientation="vertical">
 
             <TextView
+                android:id="@+id/headerTitle"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="타고내림 알림"
@@ -30,6 +32,7 @@
                 android:textStyle="bold" />
 
             <TextView
+                android:id="@+id/headerSubtitle"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
@@ -63,6 +66,7 @@
             android:orientation="vertical">
 
             <LinearLayout
+                android:id="@+id/tabBar"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="horizontal">
@@ -70,7 +74,7 @@
                 <TextView
                     android:id="@+id/tabSubway"
                     android:layout_width="0dp"
-                    android:layout_height="44dp"
+                    android:layout_height="40dp"
                     android:layout_weight="1"
                     android:background="@drawable/bg_tab_on"
                     android:gravity="center"
@@ -82,7 +86,7 @@
                 <TextView
                     android:id="@+id/tabBus"
                     android:layout_width="0dp"
-                    android:layout_height="44dp"
+                    android:layout_height="40dp"
                     android:layout_marginLeft="8dp"
                     android:layout_weight="1"
                     android:background="@drawable/bg_tab_off"
@@ -95,7 +99,7 @@
                 <TextView
                     android:id="@+id/tabPlan"
                     android:layout_width="0dp"
-                    android:layout_height="44dp"
+                    android:layout_height="40dp"
                     android:layout_marginLeft="8dp"
                     android:layout_weight="1"
                     android:background="@drawable/bg_tab_off"
@@ -109,7 +113,7 @@
                 <TextView
                     android:id="@+id/tabTrain"
                     android:layout_width="0dp"
-                    android:layout_height="44dp"
+                    android:layout_height="40dp"
                     android:layout_marginLeft="8dp"
                     android:layout_weight="1"
                     android:background="@drawable/bg_tab_off"
@@ -138,6 +142,7 @@
         </LinearLayout>
 
         <FrameLayout
+            android:id="@+id/planPaneWrapper"
             android:layout_width="0dp"
             android:layout_height="match_parent"
             android:layout_marginLeft="16dp"

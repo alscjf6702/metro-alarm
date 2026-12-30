@@ -1,0 +1,438 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>버스 정류장 지도</title>
+<style>
+  html, body { margin: 0; padding: 0; height: 100%; width: 100%; overflow: hidden; background: #070B16; }
+  #wrap { position: relative; width: 100%; height: 100%; overflow: hidden; touch-action: none; background: #070B16; }
+  #tiles { position: absolute; left: 0; top: 0; right: 0; bottom: 0; overflow: hidden; }
+  #tiles img { position: absolute; left: 0; top: 0; width: 256px; height: 256px; user-select: none; pointer-events: none; opacity: 0.94; }
+  #cv { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: block; }
+  #badge { position: absolute; left: 10px; top: 10px; max-width: 70%; background: rgba(10,15,30,0.82); color: #9AA8C7;
+           font: 11px/1.35 -apple-system, "Noto Sans KR", sans-serif; padding: 5px 9px; border-radius: 9px; border: 1px solid #26314F; }
+  #zoomBtns { position: absolute; right: 12px; bottom: 18px; display: flex; flex-direction: column; gap: 8px; }
+  .zbtn { width: 46px; height: 46px; border-radius: 14px; background: rgba(18,26,46,0.92); color: #F2F6FF; border: 1px solid #3D7BFF;
+          font: bold 22px/1 sans-serif; display: flex; align-items: center; justify-content: center; user-select: none; -webkit-tap-highlight-color: transparent; }
+  .zbtn:active { background: #22355F; }
+  #meBtn { font-size: 19px; color: #00C2A8; border-color: #00C2A8; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="tiles"></div>
+  <canvas id="cv"></canvas>
+  <div id="badge">지도 불러오는 중…</div>
+  <div id="zoomBtns">
+    <div class="zbtn" id="zoomIn">＋</div>
+    <div class="zbtn" id="zoomOut">−</div>
+    <div class="zbtn" id="meBtn">◎</div>
+  </div>
+</div>
+<script>
+(function () {
+  var TILE_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+  var wrap = document.getElementById('wrap');
+  var tilesEl = document.getElementById('tiles');
+  var cv = document.getElementById('cv');
+  var ctx = cv.getContext('2d');
+  var badge = document.getElementById('badge');
+
+  var centerLat = 37.2065, centerLng = 127.0330;
+  var zoom = 15;
+  var MIN_ZOOM = 11, MAX_ZOOM = 18;
+  var stops = [];          // [{id,name,no,src,lat,lng,sub}]
+  var selected = -1;
+  var myLat = null, myLng = null;
+  var W = 0, H = 0, dpr = 1;
+
+  var tileImgs = {};       // key -> img
+  var tileOk = 0, tileFail = 0, tileTimeout = null;
+  var tileZoom = -1;
+
+  function worldSize(z) { return 256 * Math.pow(2, z); }
+  function lngToX(lng, z) { return (lng + 180) / 360 * worldSize(z); }
+  function latToY(lat, z) {
+    var s = Math.sin(lat * Math.PI / 180);
+    s = Math.max(-0.9999, Math.min(0.9999, s));
+    return (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * worldSize(z);
+  }
+  function xToLng(x, z) { return x / worldSize(z) * 360 - 180; }
+  function yToLat(y, z) {
+    var n = Math.PI - 2 * Math.PI * y / worldSize(z);
+    return 180 / Math.PI * Math.atan(0.5 * (Math.exp(n) - Math.exp(-n)));
+  }
+
+  function resize() {
+    W = wrap.clientWidth; H = wrap.clientHeight;
+    dpr = window.devicePixelRatio || 1;
+    cv.width = Math.max(1, Math.round(W * dpr));
+    cv.height = Math.max(1, Math.round(H * dpr));
+    cv.style.width = W + 'px';
+    cv.style.height = H + 'px';
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    schedule();
+  }
+  window.addEventListener('resize', resize);
+
+  function screenOf(lat, lng, z) {
+    var cx = lngToX(centerLng, z), cy = latToY(centerLat, z);
+    var sx = lngToX(lng, z) - cx + W / 2;
+    var sy = latToY(lat, z) - cy + H / 2;
+    return [sx, sy];
+  }
+
+  // ---------- OSM 타일 ----------
+  function clearTiles() {
+    tilesEl.innerHTML = '';
+    tileImgs = {};
+    tileOk = 0; tileFail = 0;
+    tileZoom = -1;
+  }
+
+  function updateBadge() {
+    if (tileOk > 0) {
+      badge.textContent = '© OpenStreetMap · 정류장 핀을 탭하세요';
+    } else if (tileFail >= 2) {
+      badge.textContent = '지도 타일을 불러올 수 없어 오프라인 핀 지도로 표시 중 · 핀 탭 가능';
+    } else {
+      badge.textContent = '지도 타일 불러오는 중…';
+    }
+  }
+
+  function layoutTiles() {
+    if (W === 0 || H === 0) return;
+    if (tileZoom !== zoom) {
+      tilesEl.innerHTML = '';
+      tileImgs = {};
+      tileZoom = zoom;
+    }
+    var cx = lngToX(centerLng, zoom), cy = latToY(centerLat, zoom);
+    var left = cx - W / 2, top = cy - H / 2;
+    var minX = Math.floor(left / 256), maxX = Math.floor((left + W) / 256);
+    var minY = Math.floor(top / 256), maxY = Math.floor((top + H) / 256);
+    var maxIdx = Math.round(worldSize(zoom) / 256) - 1;
+    var need = {};
+    for (var tx = minX; tx <= maxX; tx++) {
+      for (var ty = minY; ty <= maxY; ty++) {
+        if (ty < 0 || ty > maxIdx) continue;
+        var wx = ((tx % (maxIdx + 1)) + (maxIdx + 1)) % (maxIdx + 1);
+        var key = zoom + '/' + wx + '/' + ty;
+        need[key] = true;
+        var img = tileImgs[key];
+        if (!img) {
+          img = document.createElement('img');
+          img.draggable = false;
+          img.dataset.key = key;
+          (function (im, k) {
+            im.onload = function () { tileOk++; if (tileOk === 1) updateBadge(); };
+            im.onerror = function () { tileFail++; im.style.display = 'none'; updateBadge(); };
+          })(img, key);
+          img.src = TILE_URL.replace('{z}', zoom).replace('{x}', wx).replace('{y}', ty);
+          tilesEl.appendChild(img);
+          tileImgs[key] = img;
+        }
+        img.style.transform = 'translate(' + Math.round(tx * 256 - left) + 'px,' + Math.round(ty * 256 - top) + 'px)';
+      }
+    }
+    for (var k in tileImgs) {
+      if (!need[k]) {
+        var old = tileImgs[k];
+        if (old && old.parentNode) old.parentNode.removeChild(old);
+        delete tileImgs[k];
+      }
+    }
+  }
+
+  // ---------- 캔버스(핀/라벨/내 위치/오프라인 격자) ----------
+  var PIN_COLORS = { GBIS: '#3D7BFF', SEOUL: '#00C2A8', SEED: '#FFB020', MANUAL: '#FF5A6E' };
+
+  function draw() {
+    layoutTiles();
+    ctx.clearRect(0, 0, W, H);
+
+    // 오프라인/타일 차단 대비: 격자 배경은 항상 은은하게 그리고, 타일이 없으면 뚜렷하게 보여준다.
+    if (tileOk === 0) {
+      ctx.fillStyle = '#070B16';
+      ctx.fillRect(0, 0, W, H);
+      ctx.strokeStyle = tileFail >= 2 ? '#1A2748' : '#0E1730';
+      ctx.lineWidth = 1;
+      var offX = ((lngToX(centerLng, zoom) - W / 2) % 64 + 64) % 64;
+      var offY = ((latToY(centerLat, zoom) - H / 2) % 64 + 64) % 64;
+      for (var gx = -offX; gx < W; gx += 64) {
+        ctx.beginPath(); ctx.moveTo(gx + 0.5, 0); ctx.lineTo(gx + 0.5, H); ctx.stroke();
+      }
+      for (var gy = -offY; gy < H; gy += 64) {
+        ctx.beginPath(); ctx.moveTo(0, gy + 0.5); ctx.lineTo(W, gy + 0.5); ctx.stroke();
+      }
+    }
+
+    // 내 위치
+    if (myLat !== null && myLng !== null) {
+      var mp = screenOf(myLat, myLng, zoom);
+      if (mp[0] > -30 && mp[0] < W + 30 && mp[1] > -30 && mp[1] < H + 30) {
+        ctx.beginPath();
+        ctx.fillStyle = 'rgba(61,123,255,0.22)';
+        ctx.arc(mp[0], mp[1], 16, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath();
+        ctx.fillStyle = '#FFFFFF';
+        ctx.arc(mp[0], mp[1], 7, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath();
+        ctx.fillStyle = '#3D7BFF';
+        ctx.arc(mp[0], mp[1], 5, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+
+    // 정류장 핀
+    var onScreen = [];
+    for (var i = 0; i < stops.length; i++) {
+      var s = stops[i];
+      var p = screenOf(s.lat, s.lng, zoom);
+      if (p[0] < -30 || p[0] > W + 30 || p[1] < -30 || p[1] > H + 30) continue;
+      onScreen.push({ i: i, x: p[0], y: p[1], s: s });
+    }
+    onScreen.sort(function (a, b) { return (a.i === selected ? 1 : 0) - (b.i === selected ? 1 : 0); });
+    var placed = [];
+    var showAllLabels = zoom >= 15 && onScreen.length <= 28;
+    for (var n = 0; n < onScreen.length; n++) {
+      var o = onScreen[n];
+      var isSel = o.i === selected;
+      var col = PIN_COLORS[o.s.src] || PIN_COLORS.SEED;
+      if (isSel) {
+        ctx.beginPath(); ctx.fillStyle = 'rgba(255,176,32,0.30)';
+        ctx.arc(o.x, o.y, 17, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.beginPath(); ctx.fillStyle = '#FFFFFF';
+      ctx.arc(o.x, o.y, isSel ? 9 : 6.5, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.fillStyle = col;
+      ctx.arc(o.x, o.y, isSel ? 6.5 : 4.5, 0, Math.PI * 2); ctx.fill();
+
+      if (isSel || showAllLabels) {
+        var label = o.s.name + (o.s.no ? ' (' + o.s.no + ')' : '');
+        ctx.font = (isSel ? 'bold 12px' : '11px') + ' -apple-system, "Noto Sans KR", sans-serif';
+        var tw = ctx.measureText(label).width;
+        var bx = o.x + 10, by = o.y - 24;
+        if (bx + tw + 12 > W - 4) bx = o.x - 10 - (tw + 12);
+        if (bx < 4) bx = 4;
+        if (by < 4) by = o.y + 10;
+        var rect = { x: bx, y: by, w: tw + 12, h: 19 };
+        var collide = false;
+        for (var q = 0; q < placed.length; q++) {
+          var r = placed[q];
+          if (bx < r.x + r.w && bx + rect.w > r.x && by < r.y + r.h && by + rect.h > r.y) { collide = true; break; }
+        }
+        if (isSel || !collide) {
+          placed.push(rect);
+          ctx.fillStyle = 'rgba(10,15,30,0.88)';
+          roundRect(ctx, bx, by, rect.w, rect.h, 7);
+          ctx.fill();
+          ctx.strokeStyle = isSel ? '#FFB020' : '#26314F';
+          ctx.lineWidth = 1;
+          roundRect(ctx, bx, by, rect.w, rect.h, 7);
+          ctx.stroke();
+          ctx.fillStyle = isSel ? '#FFE3A6' : '#EAF1FF';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(label, bx + 6, by + rect.h / 2 + 0.5);
+        }
+      }
+    }
+  }
+
+  function roundRect(c, x, y, w, h, r) {
+    c.beginPath();
+    c.moveTo(x + r, y);
+    c.lineTo(x + w - r, y);
+    c.quadraticCurveTo(x + w, y, x + w, y + r);
+    c.lineTo(x + w, y + h - r);
+    c.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    c.lineTo(x + r, y + h);
+    c.quadraticCurveTo(x, y + h, x, y + h - r);
+    c.lineTo(x, y + r);
+    c.quadraticCurveTo(x, y, x + r, y);
+    c.closePath();
+  }
+
+  var rafPending = false;
+  function schedule() {
+    if (rafPending) return;
+    rafPending = true;
+    requestAnimationFrame(function () { rafPending = false; draw(); });
+  }
+
+  // ---------- 제스처: 드래그 / 핀치 / 탭 ----------
+  var pointers = {};
+  var dragInfo = null;
+  var pinchStart = null;
+
+  function pointerPos(e) { return { x: e.clientX, y: e.clientY }; }
+
+  wrap.addEventListener('pointerdown', function (e) {
+    if (e.target && e.target.classList && e.target.classList.contains('zbtn')) return;
+    wrap.setPointerCapture && wrap.setPointerCapture(e.pointerId);
+    pointers[e.pointerId] = pointerPos(e);
+    var ids = Object.keys(pointers);
+    if (ids.length === 1) {
+      dragInfo = { x: e.clientX, y: e.clientY, moved: 0, downX: e.clientX, downY: e.clientY };
+      pinchStart = null;
+    } else if (ids.length === 2) {
+      var a = pointers[ids[0]], b = pointers[ids[1]];
+      pinchStart = { d: Math.hypot(a.x - b.x, a.y - b.y) };
+      dragInfo = null;
+    }
+  });
+
+  wrap.addEventListener('pointermove', function (e) {
+    if (!pointers[e.pointerId]) return;
+    pointers[e.pointerId] = pointerPos(e);
+    var ids = Object.keys(pointers);
+    if (ids.length === 1 && dragInfo) {
+      var dx = e.clientX - dragInfo.x, dy = e.clientY - dragInfo.y;
+      dragInfo.x = e.clientX; dragInfo.y = e.clientY;
+      dragInfo.moved += Math.abs(dx) + Math.abs(dy);
+      var cx = lngToX(centerLng, zoom) - dx;
+      var cy = latToY(centerLat, zoom) - dy;
+      centerLng = xToLng(cx, zoom);
+      centerLat = yToLat(cy, zoom);
+      clampCenter();
+      schedule();
+    } else if (ids.length === 2 && pinchStart) {
+      var a = pointers[ids[0]], b = pointers[ids[1]];
+      var d = Math.hypot(a.x - b.x, a.y - b.y);
+      if (pinchStart.d > 0) {
+        var ratio = d / pinchStart.d;
+        if (ratio > 1.45) { setZoom(zoom + 1); pinchStart.d = d; }
+        else if (ratio < 0.69) { setZoom(zoom - 1); pinchStart.d = d; }
+      }
+    }
+  });
+
+  function upHandler(e) {
+    if (pointers[e.pointerId]) delete pointers[e.pointerId];
+    var ids = Object.keys(pointers);
+    if (dragInfo && ids.length === 0) {
+      if (dragInfo.moved < 9) {
+        handleTap(e.clientX, e.clientY);
+      } else {
+        notifyViewport();
+      }
+      dragInfo = null;
+    }
+    if (ids.length < 2) pinchStart = null;
+  }
+  wrap.addEventListener('pointerup', upHandler);
+  wrap.addEventListener('pointercancel', upHandler);
+
+  function clampCenter() {
+    if (centerLat > 85) centerLat = 85;
+    if (centerLat < -85) centerLat = -85;
+    if (centerLng > 180) centerLng -= 360;
+    if (centerLng < -180) centerLng += 360;
+  }
+
+  function handleTap(x, y) {
+    var best = -1, bestD = 30 * 30;
+    for (var i = 0; i < stops.length; i++) {
+      var p = screenOf(stops[i].lat, stops[i].lng, zoom);
+      var dx = p[0] - x, dy = p[1] - y;
+      var d2 = dx * dx + dy * dy;
+      if (d2 < bestD) { bestD = d2; best = i; }
+    }
+    selected = best;
+    schedule();
+    if (window.Android && Android.onStopTap) Android.onStopTap(best);
+  }
+
+  function setZoom(z) {
+    var nz = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, z));
+    if (nz === zoom) return;
+    zoom = nz;
+    tileZoom = -1; // layoutTiles에서 타일 다시 생성
+    schedule();
+    notifyViewport();
+  }
+
+  var viewportTimer = null;
+  function notifyViewport() {
+    if (viewportTimer) clearTimeout(viewportTimer);
+    viewportTimer = setTimeout(function () {
+      if (window.Android && Android.onViewport) Android.onViewport(centerLat, centerLng, zoom);
+    }, 800);
+  }
+
+  document.getElementById('zoomIn').addEventListener('click', function (e) { e.stopPropagation(); setZoom(zoom + 1); });
+  document.getElementById('zoomOut').addEventListener('click', function (e) { e.stopPropagation(); setZoom(zoom - 1); });
+  document.getElementById('meBtn').addEventListener('click', function (e) { e.stopPropagation(); goMyLocation(); });
+
+  // ---------- Android 브리지에서 호출하는 API ----------
+  window.setStops = function (json) {
+    try {
+      var arr = (typeof json === 'string') ? JSON.parse(json) : json;
+      stops = [];
+      for (var i = 0; i < arr.length; i++) {
+        var o = arr[i];
+        if (!o || !o.lat || !o.lng) continue;
+        stops.push({
+          id: o.stationId || '', name: o.name || '정류장', no: o.mobileNo || '',
+          src: o.source || 'SEED', lat: Number(o.lat), lng: Number(o.lng)
+        });
+      }
+    } catch (err) { stops = []; }
+    selected = -1;
+    schedule();
+  };
+
+  window.setMyLocation = function (lat, lng) {
+    if (lat === null || lng === null || isNaN(lat) || isNaN(lng) || (lat === 0 && lng === 0)) return;
+    myLat = Number(lat); myLng = Number(lng);
+    schedule();
+  };
+
+  window.goMyLocation = function () {
+    if (myLat === null || myLng === null) {
+      if (window.Android && Android.toast) Android.toast('현재 위치를 확인할 수 없어요');
+      return;
+    }
+    centerLat = myLat; centerLng = myLng;
+    setZoom(Math.max(zoom, 15));
+    tileZoom = -1;
+    schedule();
+    notifyViewport();
+  };
+
+  window.fitToStops = function () {
+    if (!stops.length || W === 0) return;
+    var minLat = 90, maxLat = -90, minLng = 180, maxLng = -180;
+    for (var i = 0; i < stops.length && i < 60; i++) {
+      var s = stops[i];
+      if (s.lat < minLat) minLat = s.lat;
+      if (s.lat > maxLat) maxLat = s.lat;
+      if (s.lng < minLng) minLng = s.lng;
+      if (s.lng > maxLng) maxLng = s.lng;
+    }
+    centerLat = (minLat + maxLat) / 2;
+    centerLng = (minLng + maxLng) / 2;
+    var z = 16;
+    while (z > 11) {
+      var p1 = screenOf(maxLat, minLng, z);
+      var p2 = screenOf(minLat, maxLng, z);
+      if (Math.abs(p2[0] - p1[0]) < W * 0.78 && Math.abs(p2[1] - p1[1]) < H * 0.62) break;
+      z--;
+    }
+    zoom = z;
+    tileZoom = -1;
+    schedule();
+    notifyViewport();
+  };
+
+  window.zoomIn = function () { setZoom(zoom + 1); };
+  window.zoomOut = function () { setZoom(zoom - 1); };
+  window.clearSelection = function () { selected = -1; schedule(); };
+
+  resize();
+  schedule();
+  if (window.Android && Android.onMapReady) Android.onMapReady();
+})();
+</script>
+</body>
+</html>

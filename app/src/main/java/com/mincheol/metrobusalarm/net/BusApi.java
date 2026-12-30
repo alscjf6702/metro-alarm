@@ -343,6 +343,27 @@ public class BusApi {
         return list;
     }
 
+    /** 서울 버스 정류소 위치 기반 검색 (v2.3 지도: 현재 위치·지도 중심 주변 정류장). */
+    public static List<BusStop> getSeoulAround(String key, double lat, double lng, int radiusMeters) throws Exception {
+        String url = SEOUL + "stationinfo/getStationByPos?serviceKey=" + encKey(key)
+                + "&tmX=" + lng + "&tmY=" + lat + "&radius=" + radiusMeters;
+        List<Map<String, String>> items = parseSeoulXml(SeoulSubwayApi.httpGet(url));
+        List<BusStop> list = new ArrayList<>();
+        for (Map<String, String> m : items) {
+            // 서울 버스 API: tmX = 경도, tmY = 위도
+            BusStop s = new BusStop(
+                    get(m, "stId"),
+                    get(m, "stNm"),
+                    get(m, "arsId"),
+                    "서울",
+                    parseDouble(get(m, "tmY")),
+                    parseDouble(get(m, "tmX")),
+                    "SEOUL");
+            if (s.lat != 0.0 && s.lng != 0.0) list.add(s);
+        }
+        return list;
+    }
+
     public static List<SeoulRoute> searchSeoulRoutes(String key, String routeName) throws Exception {
         String url = SEOUL + "busRouteInfo/getBusRouteList?serviceKey=" + encKey(key) + "&strSrch=" + enc(routeName);
         List<Map<String, String>> items = parseSeoulXml(SeoulSubwayApi.httpGet(url));

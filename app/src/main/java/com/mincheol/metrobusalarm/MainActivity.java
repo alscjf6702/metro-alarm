@@ -1,6 +1,7 @@
 package com.mincheol.metrobusalarm;
 
 import android.Manifest;
+import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
@@ -36,7 +37,9 @@ import androidx.core.content.ContextCompat;
 
 import com.google.android.material.button.MaterialButton;
 import com.mincheol.metrobusalarm.core.AlarmState;
+import com.mincheol.metrobusalarm.core.StatusFormatter;
 import com.mincheol.metrobusalarm.data.AppPrefs;
+import com.mincheol.metrobusalarm.data.BusStopSeed;
 import com.mincheol.metrobusalarm.data.RouteStore;
 import com.mincheol.metrobusalarm.data.SubwayRepository;
 import com.mincheol.metrobusalarm.model.BusStop;
@@ -59,15 +62,23 @@ import java.util.List;
 
 public class MainActivity extends AppCompatActivity {
     private static final int REQ_PERMS = 100;
+    private static final int REQ_BUS_MAP = 200;
 
     private AppPrefs prefs;
     private SubwayRepository repo;
     private boolean wideLayout = false;
     private int currentTab = 0;
 
-    // banner
+    // banner (v2.3: 일반 탭 = 전체 배너 / 내 열차 탭 = 컴팩트 1줄 상태 바)
     private LinearLayout activeBanner;
+    private View bannerFull, bannerCompact;
     private TextView bannerBadge, bannerTitle, bannerStatus, bannerEta, bannerMatch;
+    private TextView bannerCompactBadge, bannerCompactText, bannerCompactDismiss, bannerCompactStop;
+
+    // header / tabs / fullscreen (v2.3)
+    private View mainRoot, headerBar, tabBar, planPaneWrapper;
+    private TextView headerTitle, headerSubtitle;
+    private boolean fullscreenMap = false;
 
     // tabs / panels
     private TextView tabSubway, tabBus, tabPlan, tabTrain;
@@ -88,11 +99,19 @@ public class MainActivity extends AppCompatActivity {
     private String arrivalStationName = "";
     private int arrivalSeq = 0;
 
-    // 내 열차 (v2.2)
-    private TextView trainPosText, trainMatchText, trainEtaTransfer, trainEtaDest, trainSelectedStation;
+    // 내 열차 (v2.3: 2줄 요약 카드 + 지도 60~70% + 전체 화면 노선도)
+    private TextView trainPosText, trainSummaryDetail, trainSelectedStation;
+    private View trainSummaryCard, trainChipsScroll, trainControlRow, mapContainer, fullscreenBar;
+    private TextView fullscreenBarText, fullscreenCloseBtn;
     private MetroMapView metroMap;
     private LinearLayout trainFilterChips;
     private String lineFilter = null; // null=전체, "MINE"=내 노선, 또는 lineId
+    private final Runnable hideSelectedRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (trainSelectedStation != null) trainSelectedStation.setVisibility(View.GONE);
+        }
+    };
 
     // bus
     private TextView busStatus, busKeyNotice;
@@ -164,12 +183,25 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void bindViews() {
+        mainRoot = findViewById(R.id.mainRoot);
+        headerBar = findViewById(R.id.headerBar);
+        headerTitle = findViewById(R.id.headerTitle);
+        headerSubtitle = findViewById(R.id.headerSubtitle);
+        tabBar = findViewById(R.id.tabBar);
+        planPaneWrapper = findViewById(R.id.planPaneWrapper); // sw600dp 레이아웃에만 있음
+
         activeBanner = findViewById(R.id.activeBanner);
+        bannerFull = findViewById(R.id.bannerFull);
+        bannerCompact = findViewById(R.id.bannerCompact);
         bannerBadge = findViewById(R.id.bannerBadge);
         bannerTitle = findViewById(R.id.bannerTitle);
         bannerStatus = findViewById(R.id.bannerStatus);
         bannerEta = findViewById(R.id.bannerEta);
         bannerMatch = findViewById(R.id.bannerMatch);
+        bannerCompactBadge = findViewById(R.id.bannerCompactBadge);
+        bannerCompactText = findViewById(R.id.bannerCompactText);
+        bannerCompactDismiss = findViewById(R.id.bannerCompactDismiss);
+        bannerCompactStop = findViewById(R.id.bannerCompactStop);
 
         tabSubway = findViewById(R.id.tabSubway);
         tabBus = findViewById(R.id.tabBus);
@@ -193,10 +225,15 @@ public class MainActivity extends AppCompatActivity {
         subwayArrivalRows = findViewById(R.id.subwayArrivalRows);
 
         trainPosText = findViewById(R.id.trainPosText);
-        trainMatchText = findViewById(R.id.trainMatchText);
-        trainEtaTransfer = findViewById(R.id.trainEtaTransfer);
-        trainEtaDest = findViewById(R.id.trainEtaDest);
+        trainSummaryDetail = findViewById(R.id.trainSummaryDetail);
         trainSelectedStation = findViewById(R.id.trainSelectedStation);
+        trainSummaryCard = findViewById(R.id.trainSummaryCard);
+        trainChipsScroll = findViewById(R.id.trainChipsScroll);
+        trainControlRow = findViewById(R.id.trainControlRow);
+        mapContainer = findViewById(R.id.mapContainer);
+        fullscreenBar = findViewById(R.id.fullscreenBar);
+        fullscreenBarText = findViewById(R.id.fullscreenBarText);
+        fullscreenCloseBtn = findViewById(R.id.fullscreenCloseBtn);
         metroMap = findViewById(R.id.metroMap);
         trainFilterChips = findViewById(R.id.trainFilterChips);
 
@@ -237,6 +274,19 @@ public class MainActivity extends AppCompatActivity {
                 sendServiceAction(AlarmForegroundService.ACTION_STOP);
             }
         });
+        // v2.3: 내 열차 탭 컴팩트 상태 바의 미니 버튼
+        bannerCompactDismiss.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                sendServiceAction(AlarmForegroundService.ACTION_DISMISS);
+            }
+        });
+        bannerCompactStop.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                sendServiceAction(AlarmForegroundService.ACTION_STOP);
+            }
+        });
     }
 
     private void sendServiceAction(String action) {
@@ -248,43 +298,58 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void refreshBanner() {
+        if (fullscreenMap) {
+            activeBanner.setVisibility(View.GONE);
+            return;
+        }
         if (AlarmState.running) {
             activeBanner.setVisibility(View.VISIBLE);
-            bannerTitle.setText(AlarmState.title == null || AlarmState.title.isEmpty() ? "경로" : AlarmState.title);
-            bannerStatus.setText(AlarmState.status == null ? "" : AlarmState.status);
+            boolean compact = currentTab == 3;
+            bannerFull.setVisibility(compact ? View.GONE : View.VISIBLE);
+            bannerCompact.setVisibility(compact ? View.VISIBLE : View.GONE);
+
+            String badge;
+            int badgeColor;
             if (AlarmState.alarming) {
-                bannerBadge.setText("🔔 알림 발생!");
-                bannerBadge.setTextColor(color(R.color.warn));
+                badge = "🔔 알림 발생!";
+                badgeColor = color(R.color.warn);
             } else {
-                bannerBadge.setText("● 감시 중");
-                bannerBadge.setTextColor(color(R.color.accent2));
+                badge = "● 감시 중";
+                badgeColor = color(R.color.accent2);
             }
-            // v2.2: 남은 시간(환승역/도착역까지) · 현재 위치 자동 매칭 안내
-            String eta = joinEta(AlarmState.etaTransfer, AlarmState.etaDest);
-            if (eta.isEmpty()) {
-                bannerEta.setVisibility(View.GONE);
+            // v2.3: 상태 본문 / ⏱ ETA / 📍 위치 반영을 각각 정확히 1번만 표시 (v2.2 중복 제거)
+            String statusBody = StatusFormatter.bannerStatus(AlarmState.status);
+            String etaLine = StatusFormatter.etaLine(AlarmState.etaTransfer, AlarmState.etaDest);
+            String matchLine = StatusFormatter.matchLine(AlarmState.matchText);
+            if (compact) {
+                bannerCompactBadge.setText(badge);
+                bannerCompactBadge.setTextColor(badgeColor);
+                String summary = StatusFormatter.compactSummary(
+                        AlarmState.trainPosText, AlarmState.etaTransfer, AlarmState.etaDest);
+                if (summary.isEmpty()) summary = statusBody.replace('\n', ' ').trim();
+                if (summary.isEmpty()) summary = "위치를 확인하는 중…";
+                bannerCompactText.setText(summary);
             } else {
-                bannerEta.setVisibility(View.VISIBLE);
-                bannerEta.setText("⏱ " + eta);
-            }
-            String mt = AlarmState.matchText == null ? "" : AlarmState.matchText;
-            if (mt.isEmpty()) {
-                bannerMatch.setVisibility(View.GONE);
-            } else {
-                bannerMatch.setVisibility(View.VISIBLE);
-                bannerMatch.setText("📍 " + mt);
+                bannerBadge.setText(badge);
+                bannerBadge.setTextColor(badgeColor);
+                bannerTitle.setText(AlarmState.title == null || AlarmState.title.isEmpty() ? "경로" : AlarmState.title);
+                bannerStatus.setText(statusBody.isEmpty() ? "위치를 확인하는 중…" : statusBody);
+                if (etaLine.isEmpty()) {
+                    bannerEta.setVisibility(View.GONE);
+                } else {
+                    bannerEta.setVisibility(View.VISIBLE);
+                    bannerEta.setText(etaLine);
+                }
+                if (matchLine.isEmpty()) {
+                    bannerMatch.setVisibility(View.GONE);
+                } else {
+                    bannerMatch.setVisibility(View.VISIBLE);
+                    bannerMatch.setText(matchLine);
+                }
             }
         } else {
             activeBanner.setVisibility(View.GONE);
         }
-    }
-
-    private static String joinEta(String transfer, String dest) {
-        String a = transfer == null ? "" : transfer.trim();
-        String b = dest == null ? "" : dest.trim();
-        if (a.isEmpty()) return b;
-        if (b.isEmpty()) return a;
-        return a + " · " + b;
     }
 
     private void setupTabs() {
@@ -344,8 +409,84 @@ public class MainActivity extends AppCompatActivity {
             tabTrain.setTextColor(color(tab == 3 ? R.color.text_primary : R.color.text_secondary));
         }
         if (tab == 2) renderPlan();
-        if (tab == 3) refreshTrainTab();
         if (tab == 0) refreshArrivalIfAny();
+        applyTabChrome();
+        if (tab == 3) refreshTrainTab();
+    }
+
+    /** v2.3: 내 열차 탭에서는 제목 영역을 압축(부제 숨김·제목 축소)하고, 배너를 컴팩트 바로 바꿔 지도 공간을 넓힌다. */
+    private void applyTabChrome() {
+        if (fullscreenMap) return;
+        boolean train = currentTab == 3;
+        if (headerTitle != null) {
+            float baseSp = getResources().getDimension(R.dimen.header_title)
+                    / getResources().getDisplayMetrics().scaledDensity;
+            headerTitle.setTextSize(train ? Math.max(17f, baseSp - 5f) : baseSp);
+        }
+        if (headerSubtitle != null) headerSubtitle.setVisibility(train ? View.GONE : View.VISIBLE);
+        refreshBanner();
+        if (train) adjustTrainMapHeight();
+    }
+
+    /** v2.3: 전체 화면 노선도 — 상단 얇은 반투명 바(위치 요약 + 닫기)만 남기고 화면 전체를 지도로 채운다. */
+    private void setFullscreenMap(boolean on) {
+        if (fullscreenMap == on) return;
+        fullscreenMap = on;
+        if (on) {
+            headerBar.setVisibility(View.GONE);
+            tabBar.setVisibility(View.GONE);
+            if (planPaneWrapper != null) planPaneWrapper.setVisibility(View.GONE);
+            trainSummaryCard.setVisibility(View.GONE);
+            trainChipsScroll.setVisibility(View.GONE);
+            trainControlRow.setVisibility(View.GONE);
+            fullscreenBar.setVisibility(View.VISIBLE);
+            EdgeToEdge.updateBasePadding(mainRoot, 0, 0, 0, 0);
+        } else {
+            headerBar.setVisibility(View.VISIBLE);
+            tabBar.setVisibility(View.VISIBLE);
+            if (planPaneWrapper != null) planPaneWrapper.setVisibility(View.VISIBLE);
+            trainSummaryCard.setVisibility(View.VISIBLE);
+            trainChipsScroll.setVisibility(View.VISIBLE);
+            trainControlRow.setVisibility(View.VISIBLE);
+            fullscreenBar.setVisibility(View.GONE);
+            int pad = getResources().getDimensionPixelSize(
+                    wideLayout ? R.dimen.screen_pad_h : R.dimen.screen_pad);
+            EdgeToEdge.updateBasePadding(mainRoot, pad, 0, pad, 0);
+        }
+        applyTabChrome();
+        refreshBanner();
+        updateFullscreenBar();
+        adjustTrainMapHeight();
+        metroMap.post(new Runnable() {
+            @Override
+            public void run() {
+                metroMap.focusOnMyTrain();
+            }
+        });
+    }
+
+    private void updateFullscreenBar() {
+        if (fullscreenBarText == null) return;
+        String text;
+        if (AlarmState.running) {
+            String sum = StatusFormatter.compactSummary(
+                    AlarmState.trainPosText, AlarmState.etaTransfer, AlarmState.etaDest);
+            if (sum.isEmpty()) sum = "내 열차 위치를 확인하는 중…";
+            if (AlarmState.alarming) sum = "🔔 " + sum;
+            text = sum;
+        } else {
+            text = "🗺 수도권 노선도 · 핀치로 확대, 드래그로 이동";
+        }
+        fullscreenBarText.setText(text);
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (fullscreenMap) {
+            setFullscreenMap(false);
+            return;
+        }
+        super.onBackPressed();
     }
 
     // ================= 지하철 =================
@@ -662,7 +803,48 @@ public class MainActivity extends AppCompatActivity {
                 showManualStopDialog(false);
             }
         });
+        // v2.3: 지도에서 버스 정류장 찾기 (WebView + OpenStreetMap 타일, 유료 키 불필요)
+        findViewById(R.id.busMapBtn).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openBusMap();
+            }
+        });
         renderBusNotice();
+    }
+
+    private void openBusMap() {
+        Intent i = new Intent(this, BusMapActivity.class);
+        if (hasLocationPermission()) {
+            Location l = getLastLocation();
+            if (l != null) {
+                i.putExtra(BusMapActivity.EXTRA_MY_LAT, l.getLatitude());
+                i.putExtra(BusMapActivity.EXTRA_MY_LNG, l.getLongitude());
+            }
+        }
+        startActivityForResult(i, REQ_BUS_MAP);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQ_BUS_MAP || resultCode != Activity.RESULT_OK || data == null) return;
+        String name = data.getStringExtra(BusMapActivity.EXTRA_NAME);
+        if (name == null || name.trim().isEmpty()) return;
+        BusStop s = new BusStop(
+                data.getStringExtra(BusMapActivity.EXTRA_STATION_ID),
+                name,
+                data.getStringExtra(BusMapActivity.EXTRA_MOBILE_NO),
+                data.getStringExtra(BusMapActivity.EXTRA_REGION),
+                data.getDoubleExtra(BusMapActivity.EXTRA_LAT, 0.0),
+                data.getDoubleExtra(BusMapActivity.EXTRA_LNG, 0.0),
+                data.getStringExtra(BusMapActivity.EXTRA_SOURCE));
+        String role = data.getStringExtra(BusMapActivity.EXTRA_ROLE);
+        if (BusMapActivity.ROLE_ALIGHT.equals(role)) {
+            onAlightStopChosen(s);
+        } else {
+            onBusStopChosen(s);
+        }
     }
 
     private void renderBusNotice() {
@@ -679,27 +861,7 @@ public class MainActivity extends AppCompatActivity {
 
     private void ensureSeedStops() {
         if (seedStops != null) return;
-        seedStops = new ArrayList<>();
-        try {
-            InputStream is = getAssets().open("bus_seed_stops.json");
-            StringBuilder sb = new StringBuilder();
-            BufferedReader br = new BufferedReader(new InputStreamReader(is, "UTF-8"));
-            String line;
-            while ((line = br.readLine()) != null) sb.append(line);
-            br.close();
-            JSONObject root = new JSONObject(sb.toString());
-            JSONArray arr = root.optJSONArray("stops");
-            if (arr != null) {
-                for (int i = 0; i < arr.length(); i++) {
-                    JSONObject o = arr.optJSONObject(i);
-                    if (o == null) continue;
-                    BusStop s = new BusStop("", o.optString("name"), o.optString("ref"), o.optString("area"),
-                            o.optDouble("lat"), o.optDouble("lng"), "SEED");
-                    seedStops.add(s);
-                }
-            }
-        } catch (Exception ignored) {
-        }
+        seedStops = BusStopSeed.load(this);
     }
 
     private List<BusStop> filterSeed(String q) {
@@ -1952,11 +2114,14 @@ public class MainActivity extends AppCompatActivity {
             @Override
             public void onStationTap(SubwayRepository.StationInfo info) {
                 if (info == null) {
-                    trainSelectedStation.setText("노선도를 탭하면 역 이름을 보여줘요 · 핀치로 확대, 드래그로 이동");
+                    trainSelectedStation.setVisibility(View.GONE);
                     return;
                 }
                 String lines = info.linesDisplay == null || info.linesDisplay.isEmpty() ? "" : " · " + info.linesDisplay;
                 trainSelectedStation.setText("📍 " + info.name + "역" + lines);
+                trainSelectedStation.setVisibility(View.VISIBLE);
+                uiHandler.removeCallbacks(hideSelectedRunnable);
+                uiHandler.postDelayed(hideSelectedRunnable, 4000L);
             }
         });
         findViewById(R.id.trainFocusBtn).setOnClickListener(new View.OnClickListener() {
@@ -1974,6 +2139,29 @@ public class MainActivity extends AppCompatActivity {
                 metroMap.resetFit();
             }
         });
+        findViewById(R.id.trainFullscreenBtn).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                setFullscreenMap(true);
+            }
+        });
+        fullscreenCloseBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                setFullscreenMap(false);
+            }
+        });
+        // 카드/칩/컨트롤 높이가 바뀌면(텍스트 줄바꿈·폰트 크기 등) 지도 높이를 다시 계산한다.
+        View trainContent = findViewById(R.id.trainContent);
+        if (trainContent != null) {
+            trainContent.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+                @Override
+                public void onLayoutChange(View v, int left, int top, int right, int bottom,
+                                           int oldLeft, int oldTop, int oldRight, int oldBottom) {
+                    if (currentTab == 3 && !fullscreenMap) adjustTrainMapHeight();
+                }
+            });
+        }
     }
 
     private void buildFilterChips() {
@@ -1988,9 +2176,9 @@ public class MainActivity extends AppCompatActivity {
     private void addFilterChip(String label, final String filter) {
         final TextView chip = new TextView(this);
         chip.setText(label);
-        chip.setTextSize(12.5f);
+        chip.setTextSize(12f);
         chip.setGravity(Gravity.CENTER);
-        chip.setPadding(dp(10), dp(6), dp(10), dp(6));
+        chip.setPadding(dp(9), dp(4), dp(9), dp(4));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.rightMargin = dp(6);
         chip.setLayoutParams(lp);
@@ -2032,26 +2220,14 @@ public class MainActivity extends AppCompatActivity {
             trainPosText.setText("📡 " + pos);
             trainPosText.setTextColor(color(R.color.text_primary));
 
-            String mt = AlarmState.matchText == null ? "" : AlarmState.matchText;
-            if (mt.isEmpty()) {
-                trainMatchText.setVisibility(View.GONE);
+            // v2.3: 2줄 요약 카드 — 둘째 줄은 환승/도착까지 남은 시간(없으면 위치 반영 문구)
+            String detail = StatusFormatter.trainDetail(AlarmState.etaTransfer, AlarmState.etaDest, AlarmState.matchText);
+            if (detail.isEmpty()) {
+                trainSummaryDetail.setVisibility(View.GONE);
             } else {
-                trainMatchText.setVisibility(View.VISIBLE);
-                trainMatchText.setText("📍 " + mt);
-            }
-            String tr = AlarmState.etaTransfer == null ? "" : AlarmState.etaTransfer;
-            if (tr.isEmpty()) {
-                trainEtaTransfer.setVisibility(View.GONE);
-            } else {
-                trainEtaTransfer.setVisibility(View.VISIBLE);
-                trainEtaTransfer.setText("↪ " + tr);
-            }
-            String de = AlarmState.etaDest == null ? "" : AlarmState.etaDest;
-            if (de.isEmpty()) {
-                trainEtaDest.setVisibility(View.GONE);
-            } else {
-                trainEtaDest.setVisibility(View.VISIBLE);
-                trainEtaDest.setText("🏁 " + de);
+                trainSummaryDetail.setVisibility(View.VISIBLE);
+                trainSummaryDetail.setText(detail);
+                trainSummaryDetail.setTextColor(color(R.color.warn));
             }
 
             if (AlarmState.myTrainActive) {
@@ -2059,6 +2235,7 @@ public class MainActivity extends AppCompatActivity {
             } else {
                 metroMap.setMyTrain(false, 0.0, 0.0, "내 열차");
             }
+            updateFullscreenBar();
         } else {
             RoutePlan p = draft;
             if (p != null && !p.legs.isEmpty()) {
@@ -2067,13 +2244,58 @@ public class MainActivity extends AppCompatActivity {
                 metroMap.setPlan(null, -1, -1);
             }
             metroMap.setMyTrain(false, 0.0, 0.0, "내 열차");
-            trainPosText.setText("경로를 시작하거나 GPS를 켜면 내 열차 위치가 표시돼요"
-                    + (p != null && !p.legs.isEmpty() ? "\n(지금은 내 경로에 설정된 구간을 노선도에 밝게 표시하고 있어요)" : ""));
+            trainPosText.setText("📡 경로를 시작하거나 GPS를 켜면 내 열차 위치가 표시돼요");
             trainPosText.setTextColor(color(R.color.text_secondary));
-            trainMatchText.setVisibility(View.GONE);
-            trainEtaTransfer.setVisibility(View.GONE);
-            trainEtaDest.setVisibility(View.GONE);
+            if (p != null && !p.legs.isEmpty()) {
+                trainSummaryDetail.setVisibility(View.VISIBLE);
+                trainSummaryDetail.setText("📍 내 경로 구간을 노선도에 밝게 표시하고 있어요");
+                trainSummaryDetail.setTextColor(color(R.color.accent2));
+            } else {
+                trainSummaryDetail.setVisibility(View.GONE);
+            }
+            updateFullscreenBar();
         }
+        adjustTrainMapHeight();
+    }
+
+    /**
+     * v2.3: 지도 컨테이너 높이를 뷰포트에 맞춰 조정한다.
+     * - 일반 모드: 남는 공간을 모두 지도에 주되 최소 420dp 보장 (더 좁으면 스크롤).
+     * - 전체 화면: 카드·칩·컨트롤이 모두 숨겨져 지도가 화면 전체를 차지한다.
+     */
+    private void adjustTrainMapHeight() {
+        if (trainPanel == null || mapContainer == null) return;
+        trainPanel.post(new Runnable() {
+            @Override
+            public void run() {
+                if (currentTab != 3 || trainPanel.getHeight() <= 0) return;
+                if (trainSummaryCard.getVisibility() == View.VISIBLE && trainSummaryCard.getHeight() == 0) {
+                    return; // 아직 측정 전 — 다음 레이아웃/틱에서 계산
+                }
+                int viewport = trainPanel.getHeight();
+                int chrome = 0;
+                if (trainSummaryCard.getVisibility() == View.VISIBLE) chrome += trainSummaryCard.getHeight();
+                if (trainChipsScroll.getVisibility() == View.VISIBLE) {
+                    chrome += trainChipsScroll.getHeight() + topMarginOf(trainChipsScroll);
+                }
+                if (trainControlRow.getVisibility() == View.VISIBLE) {
+                    chrome += trainControlRow.getHeight() + topMarginOf(trainControlRow);
+                }
+                int mapTop = topMarginOf(mapContainer);
+                int targetH = Math.max(dp(420), viewport - chrome - mapTop);
+                ViewGroup.LayoutParams lp = mapContainer.getLayoutParams();
+                if (lp.height != targetH) {
+                    lp.height = targetH;
+                    mapContainer.setLayoutParams(lp);
+                }
+            }
+        });
+    }
+
+    private int topMarginOf(View v) {
+        ViewGroup.LayoutParams lp = v.getLayoutParams();
+        if (lp instanceof ViewGroup.MarginLayoutParams) return ((ViewGroup.MarginLayoutParams) lp).topMargin;
+        return 0;
     }
 
     // ================= 권한 / 위치 =================
