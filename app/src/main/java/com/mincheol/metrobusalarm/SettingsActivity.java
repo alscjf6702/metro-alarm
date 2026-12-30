@@ -13,6 +13,7 @@ import androidx.appcompat.app.AppCompatActivity;
 import com.google.android.material.switchmaterial.SwitchMaterial;
 import com.mincheol.metrobusalarm.core.AlarmLogic;
 import com.mincheol.metrobusalarm.core.AudioAlertPlayer;
+import com.mincheol.metrobusalarm.data.ApiKeyPolicy;
 import com.mincheol.metrobusalarm.data.AppPrefs;
 import com.mincheol.metrobusalarm.model.RouteLeg;
 import com.mincheol.metrobusalarm.net.BusApi;
@@ -31,7 +32,9 @@ public class SettingsActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        EdgeToEdge.setUp(this);
         setContentView(R.layout.activity_settings);
+        EdgeToEdge.applySystemBarPadding(findViewById(R.id.settingsRoot));
         prefs = new AppPrefs(this);
         player = new AudioAlertPlayer(this);
 
@@ -76,8 +79,22 @@ public class SettingsActivity extends AppCompatActivity {
         swNoEarphone.setChecked(prefs.isSoundWithoutEarphones());
         swAutoNext.setChecked(prefs.isAutoNextLeg());
 
-        seoulKeyInput.setText(prefs.getSeoulKey());
-        dataKeyInput.setText(prefs.getDataKey());
+        seoulKeyInput.setText(prefs.getStoredSeoulKey());
+        dataKeyInput.setText(prefs.getStoredDataKey());
+        renderKeyStatus();
+    }
+
+    /**
+     * 키 상태 문구만 표시한다 (v2.1). 기본 내장 키가 있으면 키 원문을 입력창에 채우지 않고
+     * "기본 내장 키 사용 중 (앱에 내장됨)"처럼 상태만 보여 준다.
+     */
+    private void renderKeyStatus() {
+        seoulKeyStatus.setTextColor(0xFF9AA8C7);
+        seoulKeyStatus.setText("상태: " + ApiKeyPolicy.statusLabel(
+                prefs.getStoredSeoulKey(), BuildConfig.DEFAULT_SEOUL_SUBWAY_API_KEY));
+        dataKeyStatus.setTextColor(0xFF9AA8C7);
+        dataKeyStatus.setText("상태: " + ApiKeyPolicy.statusLabel(
+                prefs.getStoredDataKey(), BuildConfig.DEFAULT_PUBLIC_DATA_BUS_API_KEY));
     }
 
     private void setupListeners() {
@@ -136,22 +153,25 @@ public class SettingsActivity extends AppCompatActivity {
             @Override
             public void onClick(View v) {
                 prefs.setSeoulKey(seoulKeyInput.getText().toString());
-                Toast.makeText(SettingsActivity.this, "서울 열린데이터광장 인증키를 저장했습니다", Toast.LENGTH_SHORT).show();
+                renderKeyStatus();
+                Toast.makeText(SettingsActivity.this, "서울 열린데이터광장 인증키를 저장했습니다 (비워 두면 기본 내장 키 사용)", Toast.LENGTH_SHORT).show();
             }
         });
         findViewById(R.id.btnSaveDataKey).setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 prefs.setDataKey(dataKeyInput.getText().toString());
-                Toast.makeText(SettingsActivity.this, "공공데이터포털 인증키를 저장했습니다", Toast.LENGTH_SHORT).show();
+                renderKeyStatus();
+                Toast.makeText(SettingsActivity.this, "공공데이터포털 인증키를 저장했습니다 (비워 두면 기본 내장 키 사용)", Toast.LENGTH_SHORT).show();
             }
         });
         final Button testSeoul = findViewById(R.id.btnTestSeoulKey);
         testSeoul.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                final String key = seoulKeyInput.getText().toString().trim();
-                prefs.setSeoulKey(key);
+                // 입력창이 비어 있으면 빌드 시 내장된 기본 키로 테스트한다
+                final String key = ApiKeyPolicy.resolveKey(
+                        seoulKeyInput.getText().toString(), BuildConfig.DEFAULT_SEOUL_SUBWAY_API_KEY);
                 seoulKeyStatus.setTextColor(0xFF9AA8C7);
                 seoulKeyStatus.setText("연결 테스트 중…");
                 testSeoul.setEnabled(false);
@@ -175,8 +195,9 @@ public class SettingsActivity extends AppCompatActivity {
         testData.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                final String key = dataKeyInput.getText().toString().trim();
-                prefs.setDataKey(key);
+                // 입력창이 비어 있으면 빌드 시 내장된 기본 키로 테스트한다
+                final String key = ApiKeyPolicy.resolveKey(
+                        dataKeyInput.getText().toString(), BuildConfig.DEFAULT_PUBLIC_DATA_BUS_API_KEY);
                 dataKeyStatus.setTextColor(0xFF9AA8C7);
                 dataKeyStatus.setText("연결 테스트 중…");
                 testData.setEnabled(false);

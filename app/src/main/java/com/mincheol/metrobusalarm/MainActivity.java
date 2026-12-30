@@ -102,7 +102,9 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        EdgeToEdge.setUp(this);
         setContentView(R.layout.activity_main);
+        EdgeToEdge.applySystemBarPadding(findViewById(R.id.mainRoot));
         prefs = new AppPrefs(this);
         repo = SubwayRepository.get(this);
         wideLayout = getResources().getConfiguration().screenWidthDp >= 600;

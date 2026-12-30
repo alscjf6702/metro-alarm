@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/settingsRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/bg"
@@ -262,7 +263,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
-                android:text="반복 진동 (알람 끄기 전까지 계속)"
+                android:text="알람 진동 반복 (기본 꺼짐 · 켜도 최대 2회)"
                 android:textColor="@color/text_primary"
                 android:textSize="15sp" />
 
@@ -357,7 +358,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
-                android:hint="예: 5a6b7c8d… (40자리 인증키)"
+                android:hint="비워 두면 기본 내장 키 사용 · 직접 입력 시 여기에"
                 android:inputType="text"
                 android:importantForAutofill="no" />
 
@@ -421,7 +422,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
-                android:hint="공공데이터포털 serviceKey (Decoding)"
+                android:hint="비워 두면 기본 내장 키 사용 · 직접 입력 시 여기에"
                 android:inputType="text"
                 android:importantForAutofill="no" />
 
@@ -463,6 +464,6 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:lineSpacingExtra="2dp"
-            android:text="타고내림 알림 v2.0 · 수도권 지하철·버스 통합 이어폰 하차 알림\n역·정류장 좌표: 서울 열린데이터광장 역코드, 공개 지하철 좌표 데이터, Wikidata, OpenStreetMap (2026-12 기준)" />
+            android:text="타고내림 알림 v2.1 · 수도권 지하철·버스 통합 이어폰 하차 알림\n역·정류장 좌표: 서울 열린데이터광장 역코드, 공개 지하철 좌표 데이터, Wikidata, OpenStreetMap (2026-12 기준)" />
     </LinearLayout>
 </ScrollView>

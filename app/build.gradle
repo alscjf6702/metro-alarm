@@ -2,6 +2,18 @@ plugins {
     id 'com.android.application'
 }
 
+// 개인용 APK 빌드 시에만 환경변수로 API 키를 BuildConfig 기본값으로 주입한다.
+// - 키 값은 어떤 파일에도 기록하지 않는다 (local.properties/소스/커밋 금지). 빌드 시 환경변수로만 전달.
+// - 환경변수가 없으면 빈 문자열 ""이 들어가므로 GitHub CI 빌드/저장소 코드에는 키가 포함되지 않는다.
+// - 셸 명령 실행 시에만: SEOUL_SUBWAY_API_KEY="$SEOUL_SUBWAY_API_KEY" gradle ...
+def escapeBuildConfigString = { String value ->
+    value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\r", "").replace("\n", "")
+}
+def defaultSeoulSubwayApiKey = escapeBuildConfigString.call(
+        (System.getenv('SEOUL_SUBWAY_API_KEY') ?: '').trim())
+def defaultPublicDataBusApiKey = escapeBuildConfigString.call(
+        (System.getenv('PUBLIC_DATA_BUS_API_KEY') ?: '').trim())
+
 android {
     namespace 'com.mincheol.metrobusalarm'
     compileSdk 36
@@ -10,8 +22,15 @@ android {
         applicationId 'com.mincheol.metrobusalarm'
         minSdk 24
         targetSdk 36
-        versionCode 20
-        versionName '2.0'
+        versionCode 21
+        versionName '2.1'
+
+        buildConfigField "String", "DEFAULT_SEOUL_SUBWAY_API_KEY", "\"${defaultSeoulSubwayApiKey}\""
+        buildConfigField "String", "DEFAULT_PUBLIC_DATA_BUS_API_KEY", "\"${defaultPublicDataBusApiKey}\""
+    }
+
+    buildFeatures {
+        buildConfig true
     }
 
     // 로컬 CI 빌드 환경에서 디버그 키스토어 경로를 명시적으로 지정할 수 있게 한다 (미설정 시 AGP 기본값).

@@ -1,11 +1,11 @@
-# 타고내림 알림 (Metro & Bus Alarm) v2.0
+# 타고내림 알림 (Metro & Bus Alarm) v2.1
 
 수도권 **지하철 + 버스 + 통합 환승** 이어폰 하차 알림 앱 (Android, Java 네이티브).
 화면이 꺼져 있거나 유튜브·음악을 이어폰으로 듣는 중에도 Foreground Service가 위치를 감시하고,
-환승역/도착역(정류장) **1·2·3역(정류장) 전**에 AudioFocus ducking + 한국어 TTS + 알림음 + 반복 진동으로 알려 줍니다.
+환승역/도착역(정류장) **1·2·3역(정류장) 전**에 AudioFocus ducking + 한국어 TTS + 알림음 + 짧은 진동으로 알려 줍니다.
 
-- 패키지: `com.mincheol.metrobusalarm` · versionName `2.0` (versionCode 20) · minSdk 24 / targetSdk 36
-- APK: `downloads/metro-alarm/MetroBusAlarm-v2.0.apk` (GitHub Actions artifact 이름 `metro-bus-alarm-debug-apk`)
+- 패키지: `com.mincheol.metrobusalarm` · versionName `2.1` (versionCode 21) · minSdk 24 / targetSdk 36
+- APK: `downloads/metro-alarm/MetroBusAlarm-v2.1.apk` (GitHub Actions artifact 이름 `metro-bus-alarm-debug-apk`)
 - 저장소: https://github.com/alscjf6702/metro-alarm
 
 ## 주요 기능
@@ -37,7 +37,7 @@
   - "곧 환승역입니다. 다음 역은 구로역입니다. 2호선으로 갈아타세요."
   - "곧 도착역입니다. 다음 역은 서울역입니다."
   - "곧 환승 정류장입니다. 1정류장 전입니다. 다음 병점역에서 1호선으로 갈아타세요."
-- 이어폰 미연결 시 소리 안내 ON/OFF, 반복 진동 ON/OFF, 같은 역 중복 발화 방지
+- 이어폰 미연결 시 소리 안내 ON/OFF, 알람 진동 반복 ON/OFF(기본 OFF · 켜도 최대 2회), 같은 구간 중복 발화 방지
 
 ### ⚙ 설정
 - 환승역/정류장 알림 시점: 1/2/3 전 · 도착역/정류장 알림 시점: 1/2/3 전 (각각)
@@ -56,6 +56,13 @@ gradle testDebugUnitTest assembleDebug
 ```
 - GitHub Actions 워크플로: `ci/build-apk.yml` → 저장소의 `.github/workflows/build-apk.yml`로 복사하면 푸시 시 자동으로 유닛테스트 + APK 빌드 + artifact 업로드(`metro-bus-alarm-debug-apk`).
   (현재 GitHub App 토큰에 `workflows` 권한이 없어 `.github/workflows` 경로는 API로 커밋할 수 없어 `ci/`에 보관함)
+
+## v2.1 변경 사항
+- **진동 무한 반복 수정**: 기본 진동을 짧은 3펄스 1회 패턴(`repeat = -1`)으로 바꿈. 설정의 "알람 진동 반복"은 새 키(`vibrate_repeat_v21`)로 기본 OFF이며, 켜도 최대 2회만 울리고 자동 정지.
+- **중복 발화 잠금(`AlarmGate`)**: 같은 구간에서는 알림이 1회만 발화하며 '알람 끄기' 후에도 같은 구간에서 다시 울리지 않음. '알람 끄기 / 다음 구간 시작 / 종료' 시 진동·TTS·알림 즉시 정지.
+- **출발역 정차 중 즉시 알림 수정**: 1~2역 구간에서 알림 기준이 출발역인 경우(`triggerIsAtOrigin`) 진행률 0.30역 이상 출발 또는 도착역 반경 진입, 또는 120초 안전 타임아웃 후에만 발화.
+- **상태바 겹침(Edge-to-Edge/WindowInsets) 수정**: `EdgeToEdge` 헬퍼로 메인·설정 화면 루트에 `systemBars() | displayCutout()` 인셋을 기존 패딩에 누적 적용, 상태바/내비 아이콘 흰색 명시.
+- **API 키 기본값**: 빌드 시 환경변수 `SEOUL_SUBWAY_API_KEY` / `PUBLIC_DATA_BUS_API_KEY`를 `BuildConfig.DEFAULT_*`로 주입(없으면 빈 문자열). 앱은 사용자가 저장한 키가 있으면 그 키를, 없으면 내장 기본 키를 사용하고 설정 화면에는 키 원문 없이 상태만 표시.
 
 ## 데이터 출처
 - 역 코드/순서: 서울 열린데이터광장 역코드 목록 (dart-bird/korea-subway-stations 미러)

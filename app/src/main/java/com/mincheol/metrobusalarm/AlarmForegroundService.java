@@ -22,6 +22,7 @@ import android.os.Looper;
 import androidx.core.app.NotificationCompat;
 import androidx.core.content.ContextCompat;
 
+import com.mincheol.metrobusalarm.core.AlarmGate;
 import com.mincheol.metrobusalarm.core.AlarmLogic;
 import com.mincheol.metrobusalarm.core.AlarmState;
 import com.mincheol.metrobusalarm.core.AudioAlertPlayer;
@@ -73,9 +74,10 @@ public class AlarmForegroundService extends Service {
     private LocationManager lm;
 
     private RoutePlan plan;
-    private int legIndex = 0;
-    private boolean alarming = false;
-    private boolean fired = false;
+    /** 구간별 알림 발화 잠금(한 구간 1회 발화 · 같은 구간 재발화 금지) — v2.1 */
+    private final AlarmGate gate = new AlarmGate();
+    /** 현재 구간 감시 시작 시각 (출발역 기준 알림의 출발 판정 타임아웃용) */
+    private long legStartMs = 0L;
     private boolean livePolling = false;
     private long lastLivePollMs = 0L;
     private volatile LiveResult live;
@@ -171,9 +173,13 @@ public class AlarmForegroundService extends Service {
             return START_NOT_STICKY;
         }
         plan = p;
-        legIndex = 0;
-        alarming = false;
-        fired = false;
+        gate.reset();
+        legStartMs = System.currentTimeMillis();
+        // 이전 경로의 잔여 진동·TTS가 남아 있으면 새 경로 시작 전에 즉시 정지
+        try {
+            player.stop();
+        } catch (Exception ignored) {
+        }
         live = null;
         lastLivePollMs = 0L;
         livePolling = false;
@@ -338,12 +344,13 @@ public class AlarmForegroundService extends Service {
 
     private void tick() {
         if (plan == null) return;
-        if (legIndex >= plan.legs.size()) {
+        final int legIdx = gate.legIndex();
+        if (legIdx >= plan.legs.size()) {
             stopEverything();
             return;
         }
-        final RouteLeg leg = plan.legs.get(legIndex);
-        final boolean lastLeg = legIndex == plan.legs.size() - 1;
+        final RouteLeg leg = plan.legs.get(legIdx);
+        final boolean lastLeg = legIdx == plan.legs.size() - 1;
         final int threshold = lastLeg ? prefs.getDestThreshold() : prefs.getTransferThreshold();
         final double radius = leg.isBus() ? prefs.getBusRadius() : prefs.getSubwayRadius();
         final boolean hasFix = hasFreshFix();
@@ -353,11 +360,11 @@ public class AlarmForegroundService extends Service {
 
         // 실시간 API 폴링 (15초 간격, 백그라운드 스레드)
         long now = System.currentTimeMillis();
-        if (!alarming && now - lastLivePollMs > LIVE_POLL_MS && !livePolling) {
-            startLivePoll(leg, prog, legIndex);
+        if (!gate.isAlarming() && now - lastLivePollMs > LIVE_POLL_MS && !livePolling) {
+            startLivePoll(leg, prog, legIdx);
         }
 
-        if (alarming) {
+        if (gate.isAlarming()) {
             // 자동 전환 옵션: 환승역 도착이 확인되면 다음 구간으로 넘어간다
             if (prefs.isAutoNextLeg() && !lastLeg) {
                 boolean arrived = false;
@@ -375,7 +382,7 @@ public class AlarmForegroundService extends Service {
             AlarmState.status = statusLine;
             return;
         }
-        if (fired) {
+        if (gate.isFired()) {
             statusLine = "🔕 알람이 꺼졌습니다. " + (lastLeg ? "'종료'를 누르면 감시를 끝냅니다." : "'다음 구간 시작'을 누르면 다음 구간을 감시합니다.");
             updateMonitorNotification(statusLine);
             AlarmState.status = statusLine;
@@ -386,6 +393,12 @@ public class AlarmForegroundService extends Service {
         String currentText = "";
         String targetText = "";
         int alight = leg.alightIndex();
+        final long legElapsedMs = legStartMs > 0 ? Math.max(0L, now - legStartMs) : 0L;
+        final double distToAlight = (hasFix && !leg.stops.isEmpty())
+                ? SubwayRepository.haversineMeters(lat, lng,
+                        leg.stops.get(Math.min(alight, leg.stops.size() - 1)).lat,
+                        leg.stops.get(Math.min(alight, leg.stops.size() - 1)).lng)
+                : -1.0;
 
         if (!leg.isBus()) {
             // ---------------- 지하철 ----------------
@@ -408,23 +421,36 @@ public class AlarmForegroundService extends Service {
             if (expressMode) {
                 int triggerStop = AlarmLogic.expressTriggerIndex(leg, threshold);
                 if (triggerStop >= 0) {
-                    boolean byProg = curIdx >= 0 && curIdx >= triggerStop - 0.15;
-                    boolean byGeo = hasFix && SubwayRepository.haversineMeters(lat, lng, leg.stops.get(triggerStop).lat, leg.stops.get(triggerStop).lng) <= radius;
-                    trigger = byProg || byGeo;
-                    targetText = leg.stops.get(triggerStop).name + "역 (급행 " + threshold + "역 전)";
+                    if (triggerStop == 0 && alight > 0) {
+                        // v2.1: 기준이 출발역이면 출발이 확인될 때까지 기다린다
+                        trigger = AlarmLogic.originDepartureGate(curIdx, distToAlight, radius, legElapsedMs);
+                        targetText = leg.stops.get(triggerStop).name + "역 출발 후 알림 (급행 " + threshold + "역 전)";
+                    } else {
+                        boolean byProg = curIdx >= 0 && curIdx >= triggerStop - 0.15;
+                        boolean byGeo = hasFix && SubwayRepository.haversineMeters(lat, lng, leg.stops.get(triggerStop).lat, leg.stops.get(triggerStop).lng) <= radius;
+                        trigger = byProg || byGeo;
+                        targetText = leg.stops.get(triggerStop).name + "역 (급행 " + threshold + "역 전)";
+                    }
                 } else {
                     expressMode = false;
                 }
             }
             if (!expressMode) {
                 int triggerIdx = Math.min(leg.stops.size() - 1, AlarmLogic.triggerStopIndex(alight, threshold));
-                AlarmLogic.Progress lp = new AlarmLogic.Progress();
-                lp.valid = curIdx >= 0;
-                lp.index = curIdx;
-                boolean byProg = lp.valid && AlarmLogic.shouldTriggerByProgress(lp, alight, threshold);
-                boolean byGeo = hasFix && AlarmLogic.shouldTriggerByGeofence(leg.stops, lat, lng, alight, threshold, radius);
-                trigger = byProg || byGeo;
-                targetText = leg.stops.get(triggerIdx).name + "역 (" + threshold + "역 전)";
+                if (AlarmLogic.triggerIsAtOrigin(alight, threshold)) {
+                    // v2.1: 1~2역 구간처럼 기준 정류장이 출발역이면, 출발역에 정차 중 바로 울리지 않고
+                    // 실제로 출발했거나(진행률) 도착(환승)역에 가까워졌을 때만 울린다.
+                    trigger = AlarmLogic.originDepartureGate(curIdx, distToAlight, radius, legElapsedMs);
+                    targetText = leg.stops.get(triggerIdx).name + "역 출발 후 알림";
+                } else {
+                    AlarmLogic.Progress lp = new AlarmLogic.Progress();
+                    lp.valid = curIdx >= 0;
+                    lp.index = curIdx;
+                    boolean byProg = lp.valid && AlarmLogic.shouldTriggerByProgress(lp, alight, threshold);
+                    boolean byGeo = hasFix && AlarmLogic.shouldTriggerByGeofence(leg.stops, lat, lng, alight, threshold, radius);
+                    trigger = byProg || byGeo;
+                    targetText = leg.stops.get(triggerIdx).name + "역 (" + threshold + "역 전)";
+                }
             }
             if (curIdx >= 0) {
                 int i = Math.max(0, Math.min(leg.stops.size() - 1, (int) Math.floor(curIdx)));
@@ -461,7 +487,14 @@ public class AlarmForegroundService extends Service {
 
             int trigIdx = Math.min(leg.stops.size() - 1, AlarmLogic.triggerStopIndex(alight, threshold));
             if (leg.stops.size() >= 3) {
-                targetText = leg.stops.get(trigIdx).name + " 정류장 (" + threshold + "정류장 전)";
+                if (AlarmLogic.triggerIsAtOrigin(alight, threshold)) {
+                    // v2.1: 기준 정류장이 승차 정류장이면 실제 출발(진행) 후에만 울린다
+                    double pIdx = (prog != null && prog.valid) ? prog.index : -1.0;
+                    trigger = AlarmLogic.originDepartureGate(pIdx, distToAlight, radius, legElapsedMs);
+                    targetText = leg.stops.get(trigIdx).name + " 정류장 출발 후 알림";
+                } else {
+                    targetText = leg.stops.get(trigIdx).name + " 정류장 (" + threshold + "정류장 전)";
+                }
             } else {
                 targetText = leg.toName + " 정류장 (반경 " + (int) radius + "m)";
             }
@@ -488,20 +521,26 @@ public class AlarmForegroundService extends Service {
         updateMonitorNotification(statusLine);
         AlarmState.status = statusLine;
         AlarmState.live = live == null ? "" : (live.text == null ? "" : live.text);
-        AlarmState.legIndex = legIndex;
+        AlarmState.legIndex = legIdx;
         AlarmState.legCount = plan.legs.size();
         AlarmState.title = plan.shortTitle();
         AlarmState.alarming = false;
 
-        if (trigger) {
+        if (trigger && gate.canFire()) {
             fireAlarm(leg, lastLeg, threshold);
         }
     }
 
     private void fireAlarm(RouteLeg leg, boolean lastLeg, int threshold) {
-        alarming = true;
-        fired = true;
-        RouteLeg nextLeg = lastLeg ? null : plan.legs.get(legIndex + 1);
+        // 같은 구간에서 이미 발화했거나 알람 중이면 다시 울리지 않는다 (중복 발화 잠금)
+        if (!gate.markFired()) return;
+        int legIdx = gate.legIndex();
+        // 이전 알림의 잔여 진동·TTS·포커스를 먼저 정지한 뒤 1회만 재생
+        try {
+            player.stop();
+        } catch (Exception ignored) {
+        }
+        RouteLeg nextLeg = lastLeg ? null : plan.legs.get(legIdx + 1);
         String speech = AlarmLogic.buildAnnouncement(!lastLeg, threshold, leg.toName, leg.isBus(), nextLeg);
         player.play(speech, prefs.isTtsEnabled(), prefs.isRepeatVibrate(), prefs.isSoundWithoutEarphones());
         String title;
@@ -519,13 +558,13 @@ public class AlarmForegroundService extends Service {
 
     private void dismissAlarm() {
         player.stop();
-        alarming = false;
+        gate.dismiss();
         if (nm != null) nm.cancel(NOTIF_ALARM);
         if (plan == null) {
             stopEverything();
             return;
         }
-        if (legIndex >= plan.legs.size() - 1) {
+        if (gate.legIndex() >= plan.legs.size() - 1) {
             stopEverything();
             return;
         }
@@ -538,26 +577,27 @@ public class AlarmForegroundService extends Service {
 
     private void goNextLeg(boolean auto) {
         player.stop();
-        alarming = false;
+        gate.dismiss();
         if (nm != null) nm.cancel(NOTIF_ALARM);
-        if (plan == null || legIndex + 1 >= plan.legs.size()) {
+        if (plan == null || gate.legIndex() + 1 >= plan.legs.size()) {
             stopEverything();
             return;
         }
-        legIndex++;
-        fired = false;
+        gate.nextLeg();
+        legStartMs = System.currentTimeMillis();
         live = null;
         lastLivePollMs = 0L;
         livePolling = false;
         lastNotifText = "";
-        AlarmState.legIndex = legIndex;
+        int legIdx = gate.legIndex();
+        AlarmState.legIndex = legIdx;
         AlarmState.alarming = false;
-        String nextName = plan.legs.get(legIndex).lineLabel();
+        String nextName = plan.legs.get(legIdx).lineLabel();
         if (auto) {
-            String speech = "다음 구간을 시작합니다. " + nextName + " " + plan.legs.get(legIndex).fromName + "에서 " + plan.legs.get(legIndex).toName + "까지 안내합니다.";
+            String speech = "다음 구간을 시작합니다. " + nextName + " " + plan.legs.get(legIdx).fromName + "에서 " + plan.legs.get(legIdx).toName + "까지 안내합니다.";
             player.play(speech, prefs.isTtsEnabled(), false, prefs.isSoundWithoutEarphones());
         }
-        statusLine = "▶ 다음 구간 감시를 시작합니다 · " + plan.legs.get(legIndex).lineLabel() + " " + plan.legs.get(legIndex).fromName + " → " + plan.legs.get(legIndex).toName;
+        statusLine = "▶ 다음 구간 감시를 시작합니다 · " + nextName + " " + plan.legs.get(legIdx).fromName + " → " + plan.legs.get(legIdx).toName;
         updateMonitorNotification(statusLine);
         AlarmState.status = statusLine;
     }
@@ -574,8 +614,9 @@ public class AlarmForegroundService extends Service {
             nm.cancel(NOTIF_MONITOR);
         }
         plan = null;
-        alarming = false;
-        fired = false;
+        gate.reset();
+        legStartMs = 0L;
+        live = null;
         AlarmState.running = false;
         AlarmState.alarming = false;
         AlarmState.status = "";
@@ -614,7 +655,7 @@ public class AlarmForegroundService extends Service {
                     @Override
                     public void run() {
                         livePolling = false;
-                        if (fr != null && legIdxAtStart == legIndex) {
+                        if (fr != null && legIdxAtStart == gate.legIndex()) {
                             live = fr;
                         }
                     }

@@ -7,6 +7,8 @@ import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.media.ToneGenerator;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.speech.tts.TextToSpeech;
@@ -26,6 +28,13 @@ public class AudioAlertPlayer {
     private boolean ttsReady = false;
     private String pendingText = null;
     private ToneGenerator tone;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Runnable vibrateStopRunnable = new Runnable() {
+        @Override
+        public void run() {
+            cancelVibration();
+        }
+    };
     private AudioFocusRequest focusRequest;
     private final AudioManager.OnAudioFocusChangeListener focusListener =
             new AudioManager.OnAudioFocusChangeListener() {
@@ -188,29 +197,43 @@ public class AudioAlertPlayer {
         }
     }
 
+    /**
+     * 알림 진동 (v2.1).
+     * 기본은 VibrationPolicy의 짧은 3펄스 1회 패턴(repeat = -1).
+     * 설정에서 반복을 켜도 최대 VibrationPolicy.MAX_REPEAT_CYCLES(2)회만 울리고 자동으로 취소한다
+     * — '알람 끄기'를 누르지 않아도 진동이 무한 반복되지 않는다.
+     */
     public void vibrate(boolean repeat) {
         if (vibrator == null) return;
         try {
             if (!vibrator.hasVibrator()) return;
-            long[] pattern = new long[]{0, 500, 250, 500, 250, 700};
+            handler.removeCallbacks(vibrateStopRunnable);
+            long[] pattern = VibrationPolicy.PATTERN_MS;
+            int repeatIndex = VibrationPolicy.repeatIndex(repeat);
             if (Build.VERSION.SDK_INT >= 26) {
-                if (repeat) {
-                    vibrator.vibrate(VibrationEffect.createWaveform(pattern, 0));
-                } else {
-                    vibrator.vibrate(VibrationEffect.createWaveform(pattern, -1));
-                }
+                vibrator.vibrate(VibrationEffect.createWaveform(pattern, repeatIndex));
             } else {
-                vibrator.vibrate(pattern, repeat ? 0 : -1);
+                vibrator.vibrate(pattern, repeatIndex);
+            }
+            long autoCancel = VibrationPolicy.autoCancelAfterMs(repeat);
+            if (autoCancel > 0) {
+                handler.postDelayed(vibrateStopRunnable, autoCancel);
             }
         } catch (Exception ignored) {
         }
     }
 
-    public void stop() {
+    private void cancelVibration() {
         try {
             if (vibrator != null) vibrator.cancel();
         } catch (Exception ignored) {
         }
+    }
+
+    public void stop() {
+        handler.removeCallbacks(vibrateStopRunnable);
+        cancelVibration();
+        pendingText = null;
         try {
             if (tts != null) tts.stop();
         } catch (Exception ignored) {

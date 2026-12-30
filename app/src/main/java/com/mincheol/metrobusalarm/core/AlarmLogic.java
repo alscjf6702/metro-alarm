@@ -78,6 +78,40 @@ public class AlarmLogic {
         return Math.max(0, alightIndex - effectiveThreshold(threshold, alightIndex));
     }
 
+    /**
+     * v2.1: 출발역이 알림 기준 정류장(triggerStopIndex == 0)이 되는 1~2역 구간에서,
+     * 출발역에 정차 중 곧바로 울리지 않도록 "실제 출발"을 판정하는 최소 진행률(출발역 → 다음 역 방향).
+     */
+    public static final double DEPARTED_MIN_PROGRESS = 0.30;
+
+    /** GPS·실시간 정보가 전혀 없을 때 알림이 영영 나오지 않지 않도록 하는 안전 발화 시간(ms). */
+    public static final long ORIGIN_FALLBACK_MS = 120000L;
+
+    /** 알림 기준 정류장이 출발역(index 0)인지 (예: 여의도 → 신길 1개 역 구간, 1역 전 기준). */
+    public static boolean triggerIsAtOrigin(int alightIndex, int threshold) {
+        return alightIndex > 0 && triggerStopIndex(alightIndex, threshold) == 0;
+    }
+
+    /**
+     * 출발역 기준 알림(triggerStopIndex == 0)의 발화 가능 여부 (v2.1).
+     * 기존 shouldTriggerByProgress / shouldTriggerByGeofence 는 그대로 두고, 서비스에서 이 게이트를
+     * 추가로 통과해야 발화한다.
+     *  1) 진행률이 출발역을 벗어나 다음 역 방향으로 DEPARTED_MIN_PROGRESS 이상 진행했거나,
+     *  2) 도착(환승)역 반경 안에 들어왔거나(명백히 이동함),
+     *  3) 진행 정보가 전혀 없으면 ORIGIN_FALLBACK_MS 경과 후 안전하게 발화.
+     *
+     * @param progressIndex            현재 진행 인덱스 (GPS·실시간 융합, 모르면 0 미만)
+     * @param distanceToAlightMeters   도착(환승)역까지 직선거리 (모르면 0 미만)
+     * @param radiusMeters             지오펜스 반경
+     * @param elapsedSinceLegStartMs   이 구간 감시 시작 후 경과 시간(ms)
+     */
+    public static boolean originDepartureGate(double progressIndex, double distanceToAlightMeters,
+                                              double radiusMeters, long elapsedSinceLegStartMs) {
+        if (progressIndex >= DEPARTED_MIN_PROGRESS) return true;
+        if (distanceToAlightMeters >= 0 && distanceToAlightMeters <= radiusMeters) return true;
+        return elapsedSinceLegStartMs >= ORIGIN_FALLBACK_MS;
+    }
+
     /** 진행률 기준: N역 전 정류장에 도착하기 직전(0.15역 전)부터 발화. */
     public static boolean shouldTriggerByProgress(Progress p, int alightIndex, int threshold) {
         if (p == null || !p.valid) return false;
