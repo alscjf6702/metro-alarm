@@ -150,9 +150,9 @@ public class RegressionV25Test {
     }
 
     @Test
-    public void version_is26_code26() {
-        assertEquals("2.6", BuildConfig.VERSION_NAME);
-        assertEquals(26, BuildConfig.VERSION_CODE);
+    public void version_is27_code27() {
+        assertEquals("2.7", BuildConfig.VERSION_NAME);
+        assertEquals(27, BuildConfig.VERSION_CODE);
     }
 
     private static int count(String s, String needle) {

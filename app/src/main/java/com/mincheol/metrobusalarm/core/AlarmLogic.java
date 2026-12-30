@@ -217,4 +217,62 @@ public class AlarmLogic {
         }
         return n + "개 역 뒤에 도착역 " + targetStation + "입니다.";
     }
+
+    // ================= v2.7: 도착역 도착 판정 · 도착 알림 문구 =================
+
+    /** 도착 판정 진행률 허용 오차: 진행 인덱스가 도착역(alight)의 0.05역 이내면 도착으로 본다. */
+    public static final double ARRIVAL_PROGRESS_EPS = 0.05;
+
+    /**
+     * v2.7: 지하철 도착역 도착 판정 (사전 알림이 발화된 뒤에만 호출해야 한다 — 출발역 즉시 발화 방지).
+     *  - 실시간 열차 위치가 도착역(또는 그 이후 역)에 있으면 도착 (remainingStops == 0)
+     *  - GPS가 도착역 반경 안이면 도착
+     *  - GPS 진행률이 도착역 바로 앞(0.05역 이내)까지 오면 도착
+     *
+     * @param alightIndex              도착역 인덱스 (leg.alightIndex())
+     * @param liveFresh                실시간 열차 위치가 신선한지 (60초 이내)
+     * @param liveStopIndex            실시간 열차가 서 있는 역 인덱스 (모르면 -1)
+     * @param progressIndex            GPS 진행 인덱스 (모르면 0 미만)
+     * @param gpsDistanceToAlightMeters GPS → 도착역 직선거리 (모르면 0 미만)
+     * @param radiusMeters             도착역 지오펜스 반경
+     */
+    public static boolean hasArrivedSubway(int alightIndex, boolean liveFresh, int liveStopIndex,
+                                           double progressIndex, double gpsDistanceToAlightMeters, double radiusMeters) {
+        boolean gpsInRadius = gpsDistanceToAlightMeters >= 0 && gpsDistanceToAlightMeters <= radiusMeters;
+        if (alightIndex <= 0) return gpsInRadius;
+        if (liveFresh && liveStopIndex >= 0 && liveStopIndex >= alightIndex) return true;
+        if (gpsInRadius) return true;
+        return progressIndex >= 0 && progressIndex >= alightIndex - ARRIVAL_PROGRESS_EPS;
+    }
+
+    /**
+     * v2.7: 버스 도착 정류장 도착 판정.
+     *  - 실시간 버스가 하차 정류장에 도착 (locationNo == 0)
+     *  - GPS가 하차 정류장 반경 안
+     *  - GPS 진행률이 하차 정류장 바로 앞(0.05정류장 이내)까지 오면 도착
+     */
+    public static boolean hasArrivedBus(int alightIndex, boolean busLive, int busLocationNo,
+                                        double progressIndex, double gpsDistanceToAlightMeters, double radiusMeters) {
+        boolean gpsInRadius = gpsDistanceToAlightMeters >= 0 && gpsDistanceToAlightMeters <= radiusMeters;
+        if (alightIndex <= 0) return gpsInRadius;
+        if (busLive && busLocationNo == 0) return true;
+        if (gpsInRadius) return true;
+        return progressIndex >= 0 && progressIndex >= alightIndex - ARRIVAL_PROGRESS_EPS;
+    }
+
+    /**
+     * v2.7: 도착역 도착 하차 알림 TTS 문구.
+     *  - 최종 지하철 도착: "도착역 병점역에 도착했습니다. 지금 내려 주세요."
+     *  - 최종 버스 하차:   "도착 정류장 병점역후문에 도착했습니다. 지금 내려 주세요."
+     *  - 환승역 도착:      "환승역 신길역에 도착했습니다. 1호선으로 갈아타세요."
+     */
+    public static String buildArrivalAnnouncement(boolean transfer, String targetName, boolean bus, RouteLeg nextLeg) {
+        String target = targetName == null ? "" : targetName.trim();
+        if (transfer) {
+            if (bus) return "환승 정류장 " + target + "에 도착했습니다. " + transferInstruction(nextLeg);
+            return "환승역 " + stationWithSuffix(target, false) + "에 도착했습니다. " + transferInstruction(nextLeg);
+        }
+        if (bus) return "도착 정류장 " + target + "에 도착했습니다. 지금 내려 주세요.";
+        return "도착역 " + stationWithSuffix(target, false) + "에 도착했습니다. 지금 내려 주세요.";
+    }
 }

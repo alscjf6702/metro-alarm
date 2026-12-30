@@ -10,6 +10,10 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
 import android.location.Location;
 import android.location.LocationListener;
 import android.location.LocationManager;
@@ -18,6 +22,8 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.PowerManager;
+import android.os.SystemClock;
 
 import androidx.core.app.NotificationCompat;
 import androidx.core.content.ContextCompat;
@@ -25,6 +31,7 @@ import androidx.core.content.ContextCompat;
 import com.mincheol.metrobusalarm.core.AlarmGate;
 import com.mincheol.metrobusalarm.core.AlarmLogic;
 import com.mincheol.metrobusalarm.core.AlarmState;
+import com.mincheol.metrobusalarm.core.ArrivalAutoStopController;
 import com.mincheol.metrobusalarm.core.AudioAlertPlayer;
 import com.mincheol.metrobusalarm.core.EtaCalculator;
 import com.mincheol.metrobusalarm.core.PositionResolver;
@@ -51,14 +58,20 @@ public class AlarmForegroundService extends Service {
     public static final String ACTION_STOP = "com.mincheol.metrobusalarm.action.STOP";
     public static final String ACTION_DISMISS = "com.mincheol.metrobusalarm.action.DISMISS";
     public static final String ACTION_NEXT_LEG = "com.mincheol.metrobusalarm.action.NEXT_LEG";
+    /** v2.7: 도착 후 자동 종료 카운트다운 10초 연장 (사용자 버튼 조작 → 타이머 리셋) */
+    public static final String ACTION_EXTEND = "com.mincheol.metrobusalarm.action.EXTEND";
     public static final String EXTRA_PLAN = "extra_plan_json";
 
     private static final String CH_MONITOR = "metro_monitor";
     private static final String CH_ALARM = "metro_alarm";
     private static final int NOTIF_MONITOR = 1001;
     private static final int NOTIF_ALARM = 1002;
+    /** v2.7: 자동 종료 완료 안내 알림 */
+    private static final int NOTIF_DONE = 1003;
     private static final long TICK_MS = 2000L;
     private static final long LIVE_POLL_MS = 15000L;
+    /** v2.7: 자동 종료 카운트다운 갱신 주기 (남은 시간 표시·종료 판정 정밀도) */
+    private static final long ARRIVAL_COUNTDOWN_MS = 200L;
 
     private static class LiveResult {
         boolean hasIdx = false;
@@ -107,6 +120,74 @@ public class AlarmForegroundService extends Service {
     private String statusLine = "위치를 확인하는 중…";
     private boolean startedForeground = false;
 
+    // ---------- v2.7: 도착역 도착 알림 · 10초 무동작 자동 종료 ----------
+    /** 도착 후 10초 무동작 자동 종료 상태머신 (최종 도착역에서만 arm) */
+    private final ArrivalAutoStopController autoStop = new ArrivalAutoStopController();
+    /** 현재 표시 중인 도착 알림 제목 ("병점역 도착 · 내리세요") */
+    private String arrivalTitle = "";
+    /** 도착 알림 상세 줄 ("⏳ 8초 후 자동 종료 · 움직이면 다시 10초" / 환승 안내) */
+    private String arrivalDetail = "";
+    /** 자동 종료 완료 알림에 쓰는 역 이름 ("병점역") */
+    private String arrivalStopLabel = "";
+    /** 가속도 센서 (TYPE_LINEAR_ACCELERATION 없으면 TYPE_ACCELEROMETER 델타 사용) */
+    private SensorManager sensorManager;
+    private boolean motionLinear = false;
+    private float[] lastAccel = null;
+    /** v2.7: 도착 후 10초 카운트다운 동안 화면이 꺼져(도즈)도 타이머가 제때 돌도록 잠시 CPU를 깨워 둔다. */
+    private PowerManager.WakeLock arrivalWakeLock;
+
+    private final Runnable arrivalCountdownRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!autoStop.isArmed()) return;
+            long now = SystemClock.elapsedRealtime();
+            ArrivalAutoStopController.StopReason reason = autoStop.evaluateStop(now);
+            if (reason != ArrivalAutoStopController.StopReason.NONE) {
+                performAutoStop(reason);
+                return;
+            }
+            refreshArrivalCountdown(now);
+            handler.postDelayed(this, ARRIVAL_COUNTDOWN_MS);
+        }
+    };
+
+    private final SensorEventListener motionListener = new SensorEventListener() {
+        @Override
+        public void onSensorChanged(SensorEvent event) {
+            try {
+                if (!autoStop.isArmed() || autoStop.shouldStop()) return;
+                float[] v = event.values;
+                if (v == null || v.length < 3) return;
+                float magnitude;
+                if (event.sensor.getType() == Sensor.TYPE_LINEAR_ACCELERATION) {
+                    magnitude = (float) Math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+                } else {
+                    // TYPE_ACCELEROMETER: 중력(9.8m/s²) 성분을 뺀 직전 샘플과의 차이 = 간단한 고역 통과 필터
+                    if (lastAccel == null) {
+                        lastAccel = new float[]{v[0], v[1], v[2]};
+                        return;
+                    }
+                    float dx = v[0] - lastAccel[0];
+                    float dy = v[1] - lastAccel[1];
+                    float dz = v[2] - lastAccel[2];
+                    lastAccel[0] = v[0];
+                    lastAccel[1] = v[1];
+                    lastAccel[2] = v[2];
+                    magnitude = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
+                }
+                long now = SystemClock.elapsedRealtime();
+                if (autoStop.onMotion(now, magnitude, motionLinear)) {
+                    refreshArrivalCountdown(now); // 움직임 감지 → 10초 타이머 리셋
+                }
+            } catch (Exception ignored) {
+            }
+        }
+
+        @Override
+        public void onAccuracyChanged(Sensor sensor, int accuracy) {
+        }
+    };
+
     private final Runnable tickRunnable = new Runnable() {
         @Override
         public void run() {
@@ -124,6 +205,21 @@ public class AlarmForegroundService extends Service {
             if (location != null) {
                 lastLoc = location;
                 lastLocTimeMs = System.currentTimeMillis();
+                // v2.7: 도착 후 자동 종료 타이머 — GPS가 의미 있게 이동하면 타이머 리셋, 도착역에서 400m 이상 멀어지면 종료
+                if (autoStop.isArmed()) {
+                    try {
+                        long now = SystemClock.elapsedRealtime();
+                        autoStop.onLocation(now, location.getLatitude(), location.getLongitude(),
+                                location.hasAccuracy() ? location.getAccuracy() : 0f);
+                        ArrivalAutoStopController.StopReason reason = autoStop.stopReason();
+                        if (reason != ArrivalAutoStopController.StopReason.NONE) {
+                            performAutoStop(reason);
+                        } else {
+                            refreshArrivalCountdown(now);
+                        }
+                    } catch (Exception ignored) {
+                    }
+                }
             }
         }
 
@@ -185,6 +281,10 @@ public class AlarmForegroundService extends Service {
             goNextLeg(false);
             return START_NOT_STICKY;
         }
+        if (ACTION_EXTEND.equals(action)) {
+            extendArrivalTimer();
+            return START_NOT_STICKY;
+        }
 
         String json = intent == null ? null : intent.getStringExtra(EXTRA_PLAN);
         RoutePlan p = RoutePlan.fromJson(json);
@@ -205,6 +305,13 @@ public class AlarmForegroundService extends Service {
             player.stop();
         } catch (Exception ignored) {
         }
+        // v2.7: 이전 경로의 도착 알림·자동 종료 타이머 정리
+        handler.removeCallbacks(arrivalCountdownRunnable);
+        stopMotionDetection();
+        autoStop.reset();
+        arrivalTitle = "";
+        arrivalDetail = "";
+        arrivalStopLabel = "";
         live = null;
         lastLivePollMs = 0L;
         livePolling = false;
@@ -220,6 +327,10 @@ public class AlarmForegroundService extends Service {
         AlarmState.alarming = false;
         AlarmState.status = statusLine;
         AlarmState.live = "";
+        AlarmState.arrivalActive = false;
+        AlarmState.arrivalTitle = "";
+        AlarmState.arrivalDetail = "";
+        AlarmState.arrivalCountdownSec = -1;
         AlarmState.plan = plan;
         AlarmState.matchText = "";
         AlarmState.etaTransfer = "";
@@ -352,6 +463,57 @@ public class AlarmForegroundService extends Service {
         if (nm != null) nm.notify(NOTIF_MONITOR, buildMonitorNotification(text));
     }
 
+    /**
+     * v2.7: 도착역 도착 알림(잠금 화면·헤드업). 제목 "병점역 도착 · 내리세요", 본문에 카운트다운/안내.
+     * 최종 도착역(hasAutoStop)이면 [＋10초 연장] [알림 종료], 환승역이면 [다음 구간 시작]을 함께 보여 준다.
+     */
+    private void buildArrivalNotification(String title, String detail, boolean hasAutoStop, boolean hasNextLeg) {
+        NotificationCompat.Builder b = new NotificationCompat.Builder(this, CH_ALARM)
+                .setSmallIcon(R.drawable.ic_stat_alarm)
+                .setContentTitle(title)
+                .setContentText(detail)
+                .setStyle(new NotificationCompat.BigTextStyle().bigText(detail))
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setDefaults(0)
+                .setOnlyAlertOnce(true)
+                .setOngoing(true)
+                .setCategory(NotificationCompat.CATEGORY_ALARM)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setColor(0xFFFF7F66)
+                .setContentIntent(contentPendingIntent());
+        if (hasAutoStop) {
+            b.addAction(R.drawable.ic_stat_alarm, getString(R.string.action_extend), servicePendingIntent(ACTION_EXTEND, 31));
+        }
+        if (hasNextLeg) {
+            b.addAction(R.drawable.ic_stat_alarm, getString(R.string.action_next_leg), servicePendingIntent(ACTION_NEXT_LEG, 32));
+        }
+        if (hasAutoStop) {
+            b.addAction(R.drawable.ic_stat_alarm, getString(R.string.action_stop), servicePendingIntent(ACTION_STOP, 33));
+        } else {
+            b.addAction(R.drawable.ic_stat_alarm, getString(R.string.action_dismiss), servicePendingIntent(ACTION_DISMISS, 34));
+        }
+        if (nm != null) nm.notify(NOTIF_ALARM, b.build());
+    }
+
+    /** v2.7: 자동 종료 완료 안내를 1회 표시 (완료 알림으로 전환). */
+    private void notifyAutoStopped(String msg) {
+        if (nm == null || msg == null || msg.isEmpty()) return;
+        try {
+            NotificationCompat.Builder b = new NotificationCompat.Builder(this, CH_MONITOR)
+                    .setSmallIcon(R.drawable.ic_stat_alarm)
+                    .setContentTitle("하차 알림 자동 종료")
+                    .setContentText(msg)
+                    .setStyle(new NotificationCompat.BigTextStyle().bigText(msg))
+                    .setAutoCancel(true)
+                    .setOngoing(false)
+                    .setOnlyAlertOnce(true)
+                    .setColor(0xFF5B8DEF)
+                    .setContentIntent(contentPendingIntent());
+            nm.notify(NOTIF_DONE, b.build());
+        } catch (Exception ignored) {
+        }
+    }
+
     private boolean hasFreshFix() {
         return lastLoc != null && (System.currentTimeMillis() - lastLocTimeMs) < 120000L;
     }
@@ -390,13 +552,14 @@ public class AlarmForegroundService extends Service {
         trackerMatchedOnLeg = false;
         if (hasFix) {
             RouteAutoMatcher.Match match = tracker.update(plan.legs, lat, lng);
-            if (match.valid() && match.legIndex > gate.legIndex() && !gate.isAlarming()) {
+            if (match.valid() && match.legIndex > gate.legIndex() && !gate.isAlarming() && !gate.isArrivalAlarming()) {
                 gate.jumpTo(match.legIndex);
                 legStartMs = now;
                 live = null;
                 lastLivePollMs = 0L;
                 livePolling = false;
                 lastNotifText = "";
+                clearArrivalState();
                 if (nm != null) nm.cancel(NOTIF_ALARM);
                 try {
                     player.stop();
@@ -429,29 +592,48 @@ public class AlarmForegroundService extends Service {
                 leg.stops == null ? 0 : leg.stops.size());
 
         // 실시간 API 폴링 (15초 간격, 백그라운드 스레드)
-        if (!gate.isAlarming() && now - lastLivePollMs > LIVE_POLL_MS && !livePolling) {
+        // v2.7: 사전 알림이 울리는 중에도 도착 판정을 위해 도착 알림 전까지는 계속 폴링한다.
+        if (!gate.isArrivalAlarming() && now - lastLivePollMs > LIVE_POLL_MS && !livePolling) {
             startLivePoll(leg, prog, legIdx);
         }
 
-        if (gate.isAlarming()) {
-            // 자동 전환 옵션: 환승역 도착이 확인되면 다음 구간으로 넘어간다
-            if (prefs.isAutoNextLeg() && !lastLeg) {
-                boolean arrived = false;
-                if (hasFix && leg.toLat != 0.0) {
-                    arrived = SubwayRepository.haversineMeters(lat, lng, leg.toLat, leg.toLng) <= radius * 1.2;
-                }
-                if (!arrived && prog != null && prog.valid && prog.index >= leg.alightIndex() - 0.05) {
-                    arrived = true;
-                }
-                if (arrived) {
+        final int alight = leg.alightIndex();
+        final long legElapsedMs = legStartMs > 0 ? Math.max(0L, now - legStartMs) : 0L;
+        final double distToAlight = (hasFix && !leg.stops.isEmpty())
+                ? SubwayRepository.haversineMeters(lat, lng,
+                        leg.stops.get(Math.min(alight, leg.stops.size() - 1)).lat,
+                        leg.stops.get(Math.min(alight, leg.stops.size() - 1)).lng)
+                : -1.0;
+
+        // ---------- v2.7: 사전 알림 이후 — 도착역 도착 알림 · 자동 종료 ----------
+        if (gate.isFired() || gate.isArrivalAlarming() || gate.isArrivalFired()) {
+            if (gate.isArrivalAlarming()) {
+                // 도착 알림 표시 중 — 카운트다운·자동 종료 판정은 arrivalCountdownRunnable 이 갱신한다
+                AlarmState.status = statusLine;
+                return;
+            }
+            if (gate.isArrivalFired()) {
+                // 도착 알림을 사용자가 꺼 둔 상태 (환승 구간에서 다음 구간 시작 대기)
+                statusLine = "🔕 도착 알림이 꺼졌습니다. '다음 구간 시작'을 누르면 다음 구간을 감시합니다.";
+                updateMonitorNotification(statusLine);
+                AlarmState.status = statusLine;
+                return;
+            }
+            // 사전 알림은 발화됨·도착 알림은 아직: 실제로 도착역에 도착했는지 확인한다
+            if (isArrivedAtAlight(leg, prog, liveFreshNow, now, distToAlight, radius)) {
+                if (!lastLeg && prefs.isAutoNextLeg()) {
+                    // 기존 자동 전환 옵션 유지: 환승역 도착이 확인되면 다음 구간으로 넘어간다
                     goNextLeg(true);
                     return;
                 }
+                fireArrivalAlarm(leg, lastLeg);
+                return;
             }
-            AlarmState.status = statusLine;
-            return;
-        }
-        if (gate.isFired()) {
+            if (gate.isAlarming()) {
+                // 사전 알림이 아직 울리는 중 — 기존 사전 알림 상태 유지
+                AlarmState.status = statusLine;
+                return;
+            }
             statusLine = "🔕 알람이 꺼졌습니다. " + (lastLeg ? "'종료'를 누르면 감시를 끝냅니다." : "'다음 구간 시작'을 누르면 다음 구간을 감시합니다.");
             updateMonitorNotification(statusLine);
             AlarmState.status = statusLine;
@@ -462,13 +644,6 @@ public class AlarmForegroundService extends Service {
         String currentText = "";
         String targetText = "";
         double displayIdx = -1.0;
-        int alight = leg.alightIndex();
-        final long legElapsedMs = legStartMs > 0 ? Math.max(0L, now - legStartMs) : 0L;
-        final double distToAlight = (hasFix && !leg.stops.isEmpty())
-                ? SubwayRepository.haversineMeters(lat, lng,
-                        leg.stops.get(Math.min(alight, leg.stops.size() - 1)).lat,
-                        leg.stops.get(Math.min(alight, leg.stops.size() - 1)).lng)
-                : -1.0;
 
         if (!leg.isBus()) {
             // ---------------- 지하철 ----------------
@@ -725,10 +900,189 @@ public class AlarmForegroundService extends Service {
         AlarmState.alarming = true;
     }
 
+    // ================= v2.7: 도착역 도착 알림 · 10초 무동작 자동 종료 =================
+
+    /**
+     * 도착역 도착 판정: 실시간 열차/버스가 도착역에 있거나, GPS가 도착역 반경 안이거나,
+     * GPS 진행률이 도착역 바로 앞(0.05역 이내)까지 오면 도착으로 본다.
+     * (이 메서드는 사전 알림이 이미 발화된 뒤에만 호출된다 — 출발역 즉시 발화 불가)
+     */
+    private boolean isArrivedAtAlight(RouteLeg leg, AlarmLogic.Progress prog, boolean liveFreshNow, long now,
+                                      double distToAlight, double radius) {
+        int alight = leg.alightIndex();
+        double progressIndex = (prog != null && prog.valid) ? prog.index : -1.0;
+        if (leg.isBus()) {
+            boolean busLive = live != null && live.busLive && (now - live.timeMs) < 45000L;
+            int locNo = live != null ? live.busLocationNo : -1;
+            return AlarmLogic.hasArrivedBus(alight, busLive, locNo, progressIndex, distToAlight, radius);
+        }
+        int posStopIndex = liveFreshNow && live != null ? live.posStopIndex : -1;
+        return AlarmLogic.hasArrivedSubway(alight, liveFreshNow, posStopIndex, progressIndex, distToAlight, radius);
+    }
+
+    /**
+     * 도착역 도착 알림 발화 (구간당 1회).
+     *  - 최종 도착역: "도착역 병점역에 도착했습니다. 지금 내려 주세요." + 10초 무동작 자동 종료 타이머 가동
+     *  - 환승역:      "환승역 신길역에 도착했습니다. 1호선으로 갈아타세요." (자동 종료 타이머 없음)
+     */
+    private void fireArrivalAlarm(RouteLeg leg, boolean lastLeg) {
+        if (!gate.markArrivalFired()) return;
+        int legIdx = gate.legIndex();
+        RouteLeg nextLeg = lastLeg ? null : plan.legs.get(legIdx + 1);
+        // 자동 종료 타이머는 단조 시계(elapsedRealtime)로 계산한다 (벽시계 변경의 영향 없음)
+        long now = SystemClock.elapsedRealtime();
+        // 사전 알림의 잔여 진동·TTS·포커스를 먼저 정지한 뒤 1회만 재생
+        try {
+            player.stop();
+        } catch (Exception ignored) {
+        }
+        String speech = AlarmLogic.buildArrivalAnnouncement(!lastLeg, leg.toName, leg.isBus(), nextLeg);
+        player.play(speech, prefs.isTtsEnabled(), prefs.isRepeatVibrate(), prefs.isSoundWithoutEarphones());
+        String instruction = lastLeg ? "" : AlarmLogic.transferInstruction(nextLeg);
+        String title = StatusFormatter.arrivalTitle(leg.toName, leg.isBus(), !lastLeg, instruction);
+        arrivalTitle = title;
+        arrivalStopLabel = leg.isBus() ? leg.toName + " 정류장" : AlarmLogic.stationWithSuffix(leg.toName, false);
+        String detail;
+        if (lastLeg) {
+            // 최종 도착역에서만 타이머 가동 (환승역은 다음 구간을 타야 하므로 자동 종료하지 않는다)
+            autoStop.arm(now, leg.toLat != 0.0 || leg.toLng != 0.0, leg.toLat, leg.toLng);
+            startMotionDetection();
+            acquireArrivalWakeLock();
+            detail = StatusFormatter.arrivalCountdownLine(autoStop.remainingSeconds(now));
+        } else {
+            detail = instruction.isEmpty() ? "" : "↪ " + instruction;
+        }
+        arrivalDetail = detail;
+        AlarmState.arrivalActive = true;
+        AlarmState.arrivalTitle = title;
+        AlarmState.arrivalDetail = detail;
+        AlarmState.arrivalCountdownSec = lastLeg ? autoStop.remainingSeconds(now) : -1;
+        AlarmState.alarming = true;
+        statusLine = arrivalStatusText();
+        updateMonitorNotification(statusLine);
+        AlarmState.status = statusLine;
+        buildArrivalNotification(title, detail, lastLeg, !lastLeg);
+        handler.removeCallbacks(arrivalCountdownRunnable);
+        if (lastLeg) handler.post(arrivalCountdownRunnable);
+    }
+
+    private String arrivalStatusText() {
+        String t = arrivalTitle == null ? "" : arrivalTitle;
+        String d = arrivalDetail == null ? "" : arrivalDetail;
+        return d.isEmpty() ? t : t + "\n" + d;
+    }
+
+    /**
+     * 자동 종료 카운트다운 문구·알림 갱신 (문구가 바뀐 경우에만 notification 갱신).
+     * 남은 초가 바뀌거나 움직임으로 타이머가 리셋되면 호출된다.
+     */
+    private void refreshArrivalCountdown(long now) {
+        if (!autoStop.isArmed() || autoStop.shouldStop()) return;
+        int sec = autoStop.remainingSeconds(now);
+        String detail = StatusFormatter.arrivalCountdownLine(sec);
+        boolean secChanged = sec != AlarmState.arrivalCountdownSec;
+        if (detail.equals(arrivalDetail) && !secChanged) return;
+        arrivalDetail = detail;
+        AlarmState.arrivalDetail = detail;
+        AlarmState.arrivalCountdownSec = sec;
+        statusLine = arrivalStatusText();
+        AlarmState.status = statusLine;
+        updateMonitorNotification(statusLine);
+        buildArrivalNotification(arrivalTitle, detail, true, false);
+    }
+
+    /** v2.7: 사용자가 '＋10초 연장' 버튼을 누르면 10초 타이머를 리셋한다. */
+    private void extendArrivalTimer() {
+        if (!autoStop.isArmed() || autoStop.shouldStop()) return;
+        long now = SystemClock.elapsedRealtime();
+        if (autoStop.onUserInteraction(now)) {
+            refreshArrivalCountdown(now);
+        }
+    }
+
+    /**
+     * v2.7: 10초 무동작(또는 안전 상한 도달)으로 감시 자동 종료.
+     * 위치·센서·오디오·진동·foreground 리소스를 모두 해제하고 완료 알림을 1회 표시한다.
+     */
+    private void performAutoStop(ArrivalAutoStopController.StopReason reason) {
+        if (reason == null || reason == ArrivalAutoStopController.StopReason.NONE) return;
+        String label = arrivalStopLabel == null ? "" : arrivalStopLabel;
+        String msg = StatusFormatter.autoStopMessage(label, reason.name());
+        stopEverything();
+        AlarmState.status = msg;
+        notifyAutoStopped(msg);
+    }
+
+    /** v2.7: 도착 알림 관련 상태·타이머·센서를 모두 정리한다. */
+    private void clearArrivalState() {
+        handler.removeCallbacks(arrivalCountdownRunnable);
+        stopMotionDetection();
+        releaseArrivalWakeLock();
+        autoStop.reset();
+        arrivalTitle = "";
+        arrivalDetail = "";
+        arrivalStopLabel = "";
+        AlarmState.arrivalActive = false;
+        AlarmState.arrivalTitle = "";
+        AlarmState.arrivalDetail = "";
+        AlarmState.arrivalCountdownSec = -1;
+    }
+
+    /** v2.7: 도착 후 움직임 감지 센서 등록 — TYPE_LINEAR_ACCELERATION 우선, 없으면 TYPE_ACCELEROMETER 델타. */
+    private void startMotionDetection() {
+        stopMotionDetection();
+        try {
+            sensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
+            if (sensorManager == null) return;
+            Sensor s = sensorManager.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION);
+            motionLinear = s != null;
+            if (s == null) s = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+            if (s == null) return; // 센서 미지원 기기: GPS + 10초 타이머만으로 동작 (크래시 없음)
+            lastAccel = null;
+            sensorManager.registerListener(motionListener, s, SensorManager.SENSOR_DELAY_UI);
+        } catch (Exception e) {
+            sensorManager = null; // 폴백: 센서 없이 타이머만
+        }
+    }
+
+    private void stopMotionDetection() {
+        try {
+            if (sensorManager != null) sensorManager.unregisterListener(motionListener);
+        } catch (Exception ignored) {
+        }
+        sensorManager = null;
+        lastAccel = null;
+    }
+
+    /** v2.7: 자동 종료 타이머(최대 3분 + 여유) 동안만 partial wake lock 유지. */
+    private void acquireArrivalWakeLock() {
+        try {
+            releaseArrivalWakeLock();
+            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            if (pm == null) return;
+            arrivalWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MetroAlarm:arrival");
+            arrivalWakeLock.setReferenceCounted(false);
+            arrivalWakeLock.acquire(ArrivalAutoStopController.MAX_WAIT_MS + 5000L);
+        } catch (Exception e) {
+            arrivalWakeLock = null;
+        }
+    }
+
+    private void releaseArrivalWakeLock() {
+        try {
+            if (arrivalWakeLock != null && arrivalWakeLock.isHeld()) arrivalWakeLock.release();
+        } catch (Exception ignored) {
+        }
+        arrivalWakeLock = null;
+    }
+
     private void dismissAlarm() {
         player.stop();
+        boolean wasArrival = gate.isArrivalAlarming();
         gate.dismiss();
+        gate.dismissArrival();
         if (nm != null) nm.cancel(NOTIF_ALARM);
+        clearArrivalState();
         if (plan == null) {
             stopEverything();
             return;
@@ -738,7 +1092,9 @@ public class AlarmForegroundService extends Service {
             return;
         }
         // 환승 알림만 끈 상태 → '다음 구간 시작'을 기다리며 감시 유지
-        statusLine = "🔕 알람이 꺼졌습니다. '다음 구간 시작'을 누르면 다음 구간을 감시합니다.";
+        statusLine = wasArrival
+                ? "🔕 도착 알림이 꺼졌습니다. '다음 구간 시작'을 누르면 다음 구간을 감시합니다."
+                : "🔕 알람이 꺼졌습니다. '다음 구간 시작'을 누르면 다음 구간을 감시합니다.";
         updateMonitorNotification(statusLine);
         AlarmState.status = statusLine;
         AlarmState.alarming = false;
@@ -748,6 +1104,7 @@ public class AlarmForegroundService extends Service {
         player.stop();
         gate.dismiss();
         if (nm != null) nm.cancel(NOTIF_ALARM);
+        clearArrivalState();
         if (plan == null || gate.legIndex() + 1 >= plan.legs.size()) {
             stopEverything();
             return;
@@ -785,6 +1142,7 @@ public class AlarmForegroundService extends Service {
 
     private void stopEverything() {
         handler.removeCallbacks(tickRunnable);
+        clearArrivalState();
         stopLocationUpdates();
         try {
             player.stop();
@@ -973,6 +1331,7 @@ public class AlarmForegroundService extends Service {
     @Override
     public void onDestroy() {
         handler.removeCallbacks(tickRunnable);
+        clearArrivalState();
         stopLocationUpdates();
         try {
             player.release();

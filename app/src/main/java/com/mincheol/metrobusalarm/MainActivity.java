@@ -321,7 +321,11 @@ public class MainActivity extends AppCompatActivity {
 
             String badge;
             int badgeColor;
-            if (AlarmState.alarming) {
+            if (AlarmState.arrivalActive) {
+                // v2.7: 도착역 도착 알림 · 자동 종료 카운트다운
+                badge = "🚏 도착 알림";
+                badgeColor = color(R.color.danger);
+            } else if (AlarmState.alarming) {
                 badge = "🔔 알림 발생!";
                 badgeColor = color(R.color.danger);
             } else {
@@ -332,12 +336,29 @@ public class MainActivity extends AppCompatActivity {
             String statusBody = StatusFormatter.bannerStatus(AlarmState.status);
             String etaLine = StatusFormatter.etaLine(AlarmState.etaTransfer, AlarmState.etaDest);
             String matchLine = StatusFormatter.matchLine(AlarmState.matchText);
+            // v2.7: 도착 알림이 떠 있으면 배너·전체화면 바에 도착 문구와 카운트다운을 우선 표시한다
+            boolean arrival = AlarmState.arrivalActive;
+            String arrivalTitle = AlarmState.arrivalTitle == null ? "" : AlarmState.arrivalTitle;
+            String arrivalDetail = AlarmState.arrivalDetail == null ? "" : AlarmState.arrivalDetail;
+            int arrivalSec = AlarmState.arrivalCountdownSec;
+            if (arrival) {
+                statusBody = arrivalDetail.isEmpty() ? arrivalTitle : arrivalTitle + "\n" + arrivalDetail;
+                etaLine = "";
+                matchLine = "";
+            }
             if (compact) {
                 bannerCompactBadge.setText(badge);
                 bannerCompactBadge.setTextColor(badgeColor);
-                String summary = StatusFormatter.compactSummary(
-                        AlarmState.trainPosText, AlarmState.etaTransfer, AlarmState.etaDest);
-                if (summary.isEmpty()) summary = statusBody.replace('\n', ' ').trim();
+                String summary;
+                if (arrival) {
+                    summary = arrivalTitle;
+                    if (arrivalSec >= 0) summary = summary + " · " + StatusFormatter.arrivalCountdownShort(arrivalSec);
+                    else if (!arrivalDetail.isEmpty()) summary = summary + " · " + arrivalDetail;
+                } else {
+                    summary = StatusFormatter.compactSummary(
+                            AlarmState.trainPosText, AlarmState.etaTransfer, AlarmState.etaDest);
+                    if (summary.isEmpty()) summary = statusBody.replace('\n', ' ').trim();
+                }
                 if (summary.isEmpty()) summary = "위치를 확인하는 중…";
                 bannerCompactText.setText(summary);
             } else {
@@ -483,10 +504,22 @@ public class MainActivity extends AppCompatActivity {
         if (fullscreenBarText == null) return;
         String text;
         if (AlarmState.running) {
-            String sum = StatusFormatter.compactSummary(
-                    AlarmState.trainPosText, AlarmState.etaTransfer, AlarmState.etaDest);
-            if (sum.isEmpty()) sum = "내 열차 위치를 확인하는 중…";
-            if (AlarmState.alarming) sum = "🔔 " + sum;
+            String sum;
+            if (AlarmState.arrivalActive) {
+                // v2.7: 도착역 도착 알림 · 자동 종료 카운트다운
+                String at = AlarmState.arrivalTitle == null ? "" : AlarmState.arrivalTitle;
+                int sec = AlarmState.arrivalCountdownSec;
+                String ad = AlarmState.arrivalDetail == null ? "" : AlarmState.arrivalDetail;
+                sum = at;
+                if (sec >= 0) sum = sum + " · " + StatusFormatter.arrivalCountdownShort(sec);
+                else if (!ad.isEmpty()) sum = sum + " · " + ad;
+                sum = "🚏 " + sum;
+            } else {
+                sum = StatusFormatter.compactSummary(
+                        AlarmState.trainPosText, AlarmState.etaTransfer, AlarmState.etaDest);
+                if (sum.isEmpty()) sum = "내 열차 위치를 확인하는 중…";
+                if (AlarmState.alarming) sum = "🔔 " + sum;
+            }
             text = sum;
         } else {
             text = "🗺 수도권 노선도 · 핀치로 확대, 드래그로 이동";

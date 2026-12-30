@@ -9,4 +9,6 @@
     <string name="action_dismiss">알람 끄기</string>
     <string name="action_next_leg">다음 구간 시작</string>
     <string name="action_stop">알림 종료</string>
+    <!-- v2.7: 도착 후 10초 자동 종료 카운트다운을 10초 연장 -->
+    <string name="action_extend">＋10초 연장</string>
 </resources>

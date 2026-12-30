@@ -1,11 +1,12 @@
-# 타고내림 알림 (Metro & Bus Alarm) v2.6
+# 타고내림 알림 (Metro & Bus Alarm) v2.7
 
 수도권 **지하철 + 버스 + 통합 환승** 이어폰 하차 알림 앱 (Android, Java 네이티브).
 화면이 꺼져 있거나 유튜브·음악을 이어폰으로 듣는 중에도 Foreground Service가 위치를 감시하고,
-환승역/도착역(정류장) **1·2·3역(정류장) 전**에 AudioFocus ducking + 한국어 TTS + 알림음 + 짧은 진동으로 알려 줍니다.
+환승역/도착역(정류장) **1·2·3역(정류장) 전**에 AudioFocus ducking + 한국어 TTS + 알림음 + 짧은 진동으로 알려 주고,
+**전 역 알림 이후 실제 도착역에 도착하면 “지금 내려 주세요” 하차 알림**을 한 번 더 보내며, **도착 후 10초간 움직임이 없으면 자동으로 종료**합니다(v2.7).
 
-- 패키지: `com.mincheol.metrobusalarm` · versionName `2.6` (versionCode 26) · minSdk 24 / targetSdk 36
-- APK: `downloads/metro-alarm/MetroBusAlarm-v2.6.apk` (GitHub Actions artifact 이름 `metro-bus-alarm-debug-apk`)
+- 패키지: `com.mincheol.metrobusalarm` · versionName `2.7` (versionCode 27) · minSdk 24 / targetSdk 36
+- APK: `downloads/metro-alarm/MetroBusAlarm-v2.7.apk` (GitHub Actions artifact 이름 `metro-bus-alarm-debug-apk`)
 - 저장소: https://github.com/alscjf6702/metro-alarm
 
 ## 주요 기능
@@ -91,9 +92,23 @@ SEOUL_SUBWAY_API_KEY="$SEOUL_SUBWAY_API_KEY" PUBLIC_DATA_BUS_API_KEY="$PUBLIC_DA
   gradle testDebugUnitTest assembleDebug --no-daemon
 ```
 - `BuildConfig.DEFAULT_SEOUL_SUBWAY_API_KEY` / `DEFAULT_PUBLIC_DATA_BUS_API_KEY` 에 주입되고, 값이 있으면 `HAS_SEOUL_SUBWAY_KEY` / `HAS_PUBLIC_DATA_BUS_KEY` 불리언도 true가 된다. 환경변수가 없으면 빈 문자열 → GitHub CI 빌드에는 키가 포함되지 않는다.
-- 단위테스트 **150개** (v2.5까지 140 + v2.6 10: `RegressionV26Test` — 라이트 파스텔 테마·라이트 상태바·둥근 모서리·노선도 팔레트·버스 지도 타일/핀·버전(2.6·26), `LayoutIdConsistencyTest` 포함)
+- 단위테스트 **176개** (v2.7 신규 26: `RegressionV27Test` — 도착역 도착 알림·AlarmGate 사전/도착 잠금 분리·`ArrivalAutoStopController` 10초 무동작/움직임 리셋/안전 상한·도착 문구·서비스 배선·버전(2.7·27), `LayoutIdConsistencyTest` 포함)
 - GitHub Actions 워크플로: `ci/build-apk.yml` → 저장소의 `.github/workflows/build-apk.yml`로 복사하면 푸시 시 자동으로 유닛테스트 + APK 빌드 + artifact 업로드(`metro-bus-alarm-debug-apk`).
   (현재 GitHub App 토큰에 `workflows` 권한이 없어 `.github/workflows` 경로는 API로 커밋할 수 없어 `ci/`에 보관함)
+
+## v2.7 변경 사항 (도착역 도착 알림 · 도착 후 10초 무동작 자동 종료)
+- **도착역 도착 하차 알림**: 기존 1/2/3역 전 사전 알림은 그대로 두고, 사전 알림이 발화된 뒤(출발역 즉시 발화 차단) 실제로 도착역에 도착하면 구간당 1회 별도의 알림을 보낸다.
+  - 도착 판정: 실시간 열차가 도착역(또는 그 이후 역)에 있음(remainingStops 0) / 버스 실시간 위치가 하차 정류장(locationNo 0) / GPS가 도착역 반경 안 / GPS 진행률이 도착역 0.05역 이내.
+  - 최종 도착역: TTS “도착역 {역명}에 도착했습니다. 지금 내려 주세요.” · 알림·배너 “{역명} 도착 · 내리세요” · 진동은 기존 `VibrationPolicy`(유한 펄스) 그대로.
+  - 환승역: “환승역 {역명}에 도착했습니다. {다음 노선}으로 갈아타세요.” — 자동 종료 타이머는 가동하지 않는다(다음 구간을 타야 하므로). 자동 전환 옵션이 켜져 있으면 기존처럼 다음 구간으로 넘어간다.
+  - `AlarmGate`에 사전 알림(`markFired`)과 도착 알림(`markArrivalFired`) 잠금을 분리 — 각각 구간당 1회, `nextLeg`/`jumpTo`/`reset`에서 함께 초기화.
+- **도착 후 10초 무동작 자동 종료** (`core/ArrivalAutoStopController`, 순수 자바):
+  - 가동 시점: **최종 도착역 하차 알림이 발화된 순간(TTS 재생 시작과 동시)부터 10초 카운트다운**. 알림 본문·배너·컴팩트 배너·전체 화면 바에 남은 초 표시(`⏳ 8초 후 자동 종료 · 움직이면 다시 10초`).
+  - 움직임 감지 시 타이머 리셋: ① `TYPE_LINEAR_ACCELERATION` 크기 ≥ 1.2 m/s² (없으면 `TYPE_ACCELEROMETER` 직전 샘플 델타 ≥ 2.0 m/s² — 고역 통과) ② GPS가 기준점에서 max(15m, 정확도) 이상 이동(정확도 60m 초과 픽스 무시) ③ 알림의 `＋10초 연장` 버튼(`ACTION_EXTEND`). 센서가 없는 기기는 `getDefaultSensor` null 폴백으로 GPS·타이머만으로 동작(크래시 없음).
+  - 10초간 움직임이 없으면 감시·위치·센서·오디오·진동·Foreground 리소스를 모두 해제하고 `stopSelf()` — “{역명} 도착 후 10초간 움직임이 없어 알림을 자동 종료했어요.” 완료 알림 1회 표시, 앱 상태는 대기로 전환.
+  - 안전 상한: 계속 미세 움직임이 있어도 **도착 알림 후 3분**이 지나면 종료(MAX_WAIT), **도착역에서 400m 이상** 멀어지면 즉시 종료(MOVED_AWAY).
+  - 자동 종료 타이머는 단조 시계(`SystemClock.elapsedRealtime`) 기준.
+- `versionName "2.7"` · `versionCode 27`.
 
 ## v2.6 변경 사항 (따뜻한 파스텔 UI · 심플 지도)
 - **따뜻한 크림 라이트 테마**: 배경 `#FFF9F2` · 카드 `#FFFFFF`(+`#F1E5D8` 연한 테두리, 22dp 둥근 모서리, 은은한 elevation) · 보조 표면/칩 피치 밀크 `#FFF1E6` · 포인트 코랄 피치 `#FF7F66`(버튼 배경은 흰 글자 대비 4.7:1을 지키는 진한 코랄 `#C44C35`) · 스카이 블루 `#5B8DEF`(글씨 `#2A63C7`) · 본문 코코아 `#3B312B` · 보조 `#7E6E64` · 상태 민트/로즈/레몬. 탭·칩은 999dp pill, 입력창 16dp, 다이얼로그 24dp 시트.

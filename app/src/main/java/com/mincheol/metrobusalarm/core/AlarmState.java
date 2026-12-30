@@ -29,4 +29,14 @@ public class AlarmState {
     public static volatile boolean myTrainActive = false;
     public static volatile double myTrainLat = 0.0;
     public static volatile double myTrainLng = 0.0;
+
+    // ---------- v2.7: 도착역 도착 알림 · 10초 무동작 자동 종료 ----------
+    /** 도착역 도착 알림(또는 환승역 도착 안내)이 표시 중인지 */
+    public static volatile boolean arrivalActive = false;
+    /** "병점역 도착 · 내리세요" */
+    public static volatile String arrivalTitle = "";
+    /** "⏳ 8초 후 자동 종료 · 움직이면 다시 10초" (환승역 도착 알림은 안내 문구) */
+    public static volatile String arrivalDetail = "";
+    /** 자동 종료까지 남은 초 (카운트다운이 없는 환승역 도착 알림은 -1) */
+    public static volatile int arrivalCountdownSec = -1;
 }

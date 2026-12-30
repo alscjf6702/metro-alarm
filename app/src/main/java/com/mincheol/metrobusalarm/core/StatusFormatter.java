@@ -182,4 +182,47 @@ public final class StatusFormatter {
     public static String withArrival(String etaText, long anchorMs, int minutes) {
         return EtaCalculator.withArrival(etaText, anchorMs, minutes);
     }
+
+    // ================= v2.7: 도착역 도착 알림 · 자동 종료 문구 =================
+
+    /**
+     * 도착 알림 제목. 예)
+     *  - 최종 지하철: "병점역 도착 · 내리세요"
+     *  - 최종 버스:   "병점역후문 정류장 도착 · 내리세요"
+     *  - 환승역:      "신길역 도착 · 1호선으로 갈아타세요."
+     */
+    public static String arrivalTitle(String targetName, boolean bus, boolean transfer, String transferInstruction) {
+        String n = targetName == null ? "" : targetName.trim();
+        String label = bus ? (n.endsWith("정류장") ? n : n + " 정류장") : AlarmLogic.stationWithSuffix(n, false);
+        if (transfer) {
+            String ins = transferInstruction == null ? "" : transferInstruction.trim();
+            return ins.isEmpty() ? label + " 도착" : label + " 도착 · " + ins;
+        }
+        return label + " 도착 · 내리세요";
+    }
+
+    /** 자동 종료 카운트다운 줄. 예: "⏳ 8초 후 자동 종료 · 움직이면 다시 10초" */
+    public static String arrivalCountdownLine(int remainingSeconds) {
+        int s = Math.max(0, remainingSeconds);
+        return "⏳ " + s + "초 후 자동 종료 · 움직이면 다시 10초";
+    }
+
+    /** 컴팩트 배너용 짧은 카운트다운. 예: "⏳ 8초 후 자동 종료" */
+    public static String arrivalCountdownShort(int remainingSeconds) {
+        int s = Math.max(0, remainingSeconds);
+        return "⏳ " + s + "초 후 자동 종료";
+    }
+
+    /**
+     * 자동 종료 완료 알림 문구.
+     *  - QUIET_TIMEOUT: "병점역 도착 후 10초간 움직임이 없어 알림을 자동 종료했어요."
+     *  - MAX_WAIT:      "병점역 도착 후 최대 대기 시간(3분)이 지나 알림을 자동 종료했어요."
+     *  - MOVED_AWAY:    "병점역에서 400m 이상 멀어져 알림을 자동 종료했어요."
+     */
+    public static String autoStopMessage(String stopLabel, String reason) {
+        String n = stopLabel == null ? "" : stopLabel.trim();
+        if ("MAX_WAIT".equals(reason)) return n + " 도착 후 최대 대기 시간(3분)이 지나 알림을 자동 종료했어요.";
+        if ("MOVED_AWAY".equals(reason)) return n + "에서 400m 이상 멀어져 알림을 자동 종료했어요.";
+        return n + " 도착 후 10초간 움직임이 없어 알림을 자동 종료했어요.";
+    }
 }
