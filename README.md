@@ -1,11 +1,11 @@
-# 타고내림 알림 (Metro & Bus Alarm) v2.4
+# 타고내림 알림 (Metro & Bus Alarm) v2.5
 
 수도권 **지하철 + 버스 + 통합 환승** 이어폰 하차 알림 앱 (Android, Java 네이티브).
 화면이 꺼져 있거나 유튜브·음악을 이어폰으로 듣는 중에도 Foreground Service가 위치를 감시하고,
 환승역/도착역(정류장) **1·2·3역(정류장) 전**에 AudioFocus ducking + 한국어 TTS + 알림음 + 짧은 진동으로 알려 줍니다.
 
-- 패키지: `com.mincheol.metrobusalarm` · versionName `2.4` (versionCode 24) · minSdk 24 / targetSdk 36
-- APK: `downloads/metro-alarm/MetroBusAlarm-v2.4.apk` (GitHub Actions artifact 이름 `metro-bus-alarm-debug-apk`)
+- 패키지: `com.mincheol.metrobusalarm` · versionName `2.5` (versionCode 25) · minSdk 24 / targetSdk 36
+- APK: `downloads/metro-alarm/MetroBusAlarm-v2.5.apk` (GitHub Actions artifact 이름 `metro-bus-alarm-debug-apk`)
 - 저장소: https://github.com/alscjf6702/metro-alarm
 
 ## 주요 기능
@@ -91,9 +91,20 @@ SEOUL_SUBWAY_API_KEY="$SEOUL_SUBWAY_API_KEY" PUBLIC_DATA_BUS_API_KEY="$PUBLIC_DA
   gradle testDebugUnitTest assembleDebug --no-daemon
 ```
 - `BuildConfig.DEFAULT_SEOUL_SUBWAY_API_KEY` / `DEFAULT_PUBLIC_DATA_BUS_API_KEY` 에 주입되고, 값이 있으면 `HAS_SEOUL_SUBWAY_KEY` / `HAS_PUBLIC_DATA_BUS_KEY` 불리언도 true가 된다. 환경변수가 없으면 빈 문자열 → GitHub CI 빌드에는 키가 포함되지 않는다.
-- 단위테스트 **100개** (v2.2까지 71 + v2.3의 15 `RegressionV23Test` + v2.4의 14: `RegressionV24Test` — 실행 크래시 회귀 · 도착 예정 시각 계산/문구 · `LayoutIdConsistencyTest` — layout/·layout-sw600dp/ ↔ Java ID/타입 전수 정적 검증)
+- 단위테스트 **140개** (v2.4까지 100 + v2.5 40: `ReverseRouteTest` 13 · `SeoulBusErrorTest` 11 · `TimetableParserTest` 8 · `RegressionV25Test` 8 — 역방향/즐겨찾기 순서/서울 버스 오류·Accept/시간표 파서/레이아웃 회귀, `LayoutIdConsistencyTest` 포함)
 - GitHub Actions 워크플로: `ci/build-apk.yml` → 저장소의 `.github/workflows/build-apk.yml`로 복사하면 푸시 시 자동으로 유닛테스트 + APK 빌드 + artifact 업로드(`metro-bus-alarm-debug-apk`).
   (현재 GitHub App 토큰에 `workflows` 권한이 없어 `.github/workflows` 경로는 API로 커밋할 수 없어 `ci/`에 보관함)
+
+## v2.5 변경 사항 (역방향·순서·잘림·서울버스·역 정보/시간표·정류장 도착정보)
+- **내 경로 상단 잘림 수정**: `view_plan_tab` 목록 상단 패딩을 주고, `내 경로` 탭 진입·구간 추가/삭제·역방향·비우기 때마다 `planPanel` 스크롤을 맨 위로 고정(`scrollPlanToTop`)해 카드가 중간에서 잘려 보이지 않는다.
+- **⇄ 역방향 원탭 버튼**: `이 경로로 알림 시작` 아래 `⇄ 역방향` 버튼. 구간 순서를 뒤집고 각 구간의 출발↔도착·정류장을 반전한다. 지하철은 SubwayData 노선 그래프에서 반대 방향 정류장을 재계산(1호선 구로 분기 포함), 버스는 정류장 순서를 반전하고 방향별 `routeId`(GBIS/서울)는 GPS 기준으로 안전 전환해 안내한다. 정류장 정보가 부족한 버스 구간은 친절한 토스트와 함께 원본을 유지한다(`core/RouteReverser`, `SubwayRepository.lineStopsBetween`).
+- **즐겨찾기 순서 ▲/▼**: 각 즐겨찾기 카드 제목 줄에 `▲`/`▼` 버튼. 맨 위 `▲`·맨 아래 `▼`는 비활성이며, 누르면 즉시 순서를 바꿔 SharedPreferences(`metro_alarm_store` favorites JSON 배열)에 영구 저장한다. 기존 즐겨찾기 데이터 100% 호환(`core/FavoriteOrder`, `RouteStore.moveFavorite`).
+- **서울 버스 연결 오류 보정**: 타임아웃 connect 8s/read 10s, `ws.bus.go.kr`은 443(https) 폴백 없이 http 오류를 그대로 노출, 폴백 시 `http 오류 / https 오류` 두 원인을 함께 보존. 버스 API 호출은 XML 응답을 위해 `Accept: */*` 사용.
+- **설정 화면 버전 문구 자동화**: 하드코딩 `v2.1` 제거 → `BuildConfig.VERSION_NAME` 동적 표시(`타고내림 알림 v2.5 · …`).
+- **노선도 역 탭 → 실시간 도착 정보 + 공식 시간표**: `MetroMapView`에서 역을 탭하면 다크 다이얼로그(`dialog_station_info`)가 뜬다. ① 실시간 도착 정보(상행/하행·외선/내선·방면·남은 분) ② 공식 시간표(`openapi.seoul.go.kr:8088`, `SearchInfoBySubwayNameService` → `SearchSTNTimeTableByIDService`) — 평일(1)/토요일(2)/휴일(3)·상행(1)/하행(2) 칩, 현재 시각 이후 다가오는 열차 시각과 첫차~막차 요약. 미승인/에러 코드(`INFO-200`, `ERROR-332` 등)·타임아웃은 크래시 없이 활용신청 안내를 보여 준다(`StationInfoDialog`, `TimetableApi`, `core/TimetableParser`).
+- **정류장 온라인 검색 병렬화**: 경기 GBIS와 서울 버스를 각각 병렬 호출해 경기 결과(예: 동탄)를 먼저 즉시 표시하고, 서울 실패·타임아웃이어도 막히지 않으며 `경기 N건 · 서울 실패(원인)`처럼 이유를 안내한다(`core/BusSearchStatus`).
+- **버스 지도 핀 탭 도착 정보**: `BusMapActivity` 하단 카드에 경유 버스 목록 + 실시간 도착 정보(경기 `getGbisArrivals`, 서울 `getStationByUid`/`getSeoulArrivals`)를 최대 4줄 스크롤로 표시. 요청 세대 카운터와 종료 체크로 빠른 핀 전환에도 안전하며 `🚏 출발로 선택`/`🏁 도착으로 선택` 버튼은 하단에 유지(`core/BusArrivalFormatter`).
+- `versionName "2.5"` · `versionCode 25`.
 
 ## v2.4 변경 사항 (긴급 크래시 수정 + 실시간 기준 도착 예정 시각)
 - **🚑 v2.3 실행 즉시 크래시 수정**: v2.3은 `EdgeToEdge`에서 루트 패딩을 뷰 태그에 보관하려고 `View.generateViewId()`를 `View.setTag(int, Object)`의 키로 썼다. `generateViewId()`는 상위 바이트가 0인 ID라서 `setTag`가 `IllegalArgumentException: The key must be an application-specific resource id.`를 던져 `MainActivity.onCreate`에서 앱이 즉시 종료됐다(삭제 후 재설치해도 동일). 이제 `res/values/ids.xml`에 선언한 앱 리소스 ID(`R.id.tag_edge_base_padding`)를 키로 쓴다.

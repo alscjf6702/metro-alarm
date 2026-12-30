@@ -347,9 +347,9 @@ public class RegressionV23Test {
     }
 
     @Test
-    public void version_is24_code24() {
-        // v2.3 버그 회귀 테스트는 유지하고, 버전은 v2.4로 올라간다(RegressionV24Test에서도 확인).
-        assertEquals("2.4", BuildConfig.VERSION_NAME);
-        assertEquals(24, BuildConfig.VERSION_CODE);
+    public void version_is25_code25() {
+        // v2.3 버그 회귀 테스트는 유지하고, 버전은 v2.5로 올라간다(RegressionV24Test에서도 확인).
+        assertEquals("2.5", BuildConfig.VERSION_NAME);
+        assertEquals(25, BuildConfig.VERSION_CODE);
     }
 }

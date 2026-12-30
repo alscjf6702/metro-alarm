@@ -28,6 +28,7 @@ public class SettingsActivity extends AppCompatActivity {
     private SwitchMaterial swTts, swVibrate, swNoEarphone, swAutoNext;
     private EditText seoulKeyInput, dataKeyInput;
     private TextView seoulKeyStatus, dataKeyStatus;
+    private TextView settingsVersionText;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -57,6 +58,13 @@ public class SettingsActivity extends AppCompatActivity {
         dataKeyInput = findViewById(R.id.dataKeyInput);
         seoulKeyStatus = findViewById(R.id.seoulKeyStatus);
         dataKeyStatus = findViewById(R.id.dataKeyStatus);
+        settingsVersionText = findViewById(R.id.settingsVersionText);
+        // v2.5: 설정 화면 맨 아래 버전 문구는 BuildConfig.VERSION_NAME 을 자동 표시 (하드코딩 제거)
+        if (settingsVersionText != null) {
+            settingsVersionText.setText("타고내림 알림 v" + BuildConfig.VERSION_NAME
+                    + " · 수도권 지하철·버스 통합 이어폰 하차 알림\n"
+                    + "역·정류장 좌표: 서울 열린데이터광장 역코드, 공개 지하철 좌표 데이터, Wikidata, OpenStreetMap (2026-12 기준)");
+        }
 
         loadValues();
         setupListeners();

@@ -150,6 +150,34 @@
             android:textColor="@color/text_secondary"
             android:textSize="12.5sp" />
 
+        <!-- v2.5: 정류장 경유 버스 목록 + 실시간 도착 정보 (카드 높이 제한: 최대 4줄 스크롤) -->
+        <TextView
+            android:id="@+id/busCardArrivalsStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:lineSpacingExtra="2dp"
+            android:text="도착 정보를 불러오는 중…"
+            android:textColor="@color/text_secondary"
+            android:textSize="12.5sp" />
+
+        <ScrollView
+            android:id="@+id/busCardArrivalsScroll"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:background="@drawable/bg_row"
+            android:padding="8dp"
+            android:scrollbars="none"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:id="@+id/busCardArrivalsList"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
+        </ScrollView>
+
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

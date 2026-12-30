@@ -460,10 +460,11 @@
         </LinearLayout>
 
         <TextView
+            android:id="@+id/settingsVersionText"
             style="@style/Label"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:lineSpacingExtra="2dp"
-            android:text="타고내림 알림 v2.1 · 수도권 지하철·버스 통합 이어폰 하차 알림\n역·정류장 좌표: 서울 열린데이터광장 역코드, 공개 지하철 좌표 데이터, Wikidata, OpenStreetMap (2026-12 기준)" />
+            android:text="타고내림 알림 · 수도권 지하철·버스 통합 이어폰 하차 알림\n역·정류장 좌표: 서울 열린데이터광장 역코드, 공개 지하철 좌표 데이터, Wikidata, OpenStreetMap (2026-12 기준)" />
     </LinearLayout>
 </ScrollView>

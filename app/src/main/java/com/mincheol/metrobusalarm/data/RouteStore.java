@@ -82,6 +82,25 @@ public class RouteStore {
         saveFavorites(c, favs);
     }
 
+    /**
+     * v2.5: 즐겨찾기 순서를 위(-1)/아래(+1)로 한 칸 이동하고 SharedPreferences 에 즉시 영구 저장한다.
+     * 맨 위 ▲ / 맨 아래 ▼ 처럼 이동할 수 없으면 false (저장하지 않음).
+     */
+    public static boolean moveFavorite(Context c, long id, int delta) {
+        List<RoutePlan> favs = loadFavorites(c);
+        int idx = -1;
+        for (int i = 0; i < favs.size(); i++) {
+            if (favs.get(i).id == id) {
+                idx = i;
+                break;
+            }
+        }
+        if (idx < 0) return false;
+        if (!com.mincheol.metrobusalarm.core.FavoriteOrder.swap(favs, idx, delta)) return false;
+        saveFavorites(c, favs);
+        return true;
+    }
+
     public static List<BusStop> loadCustomStops(Context c) {
         List<BusStop> list = new ArrayList<>();
         String raw = sp(c).getString("custom_stops", "[]");

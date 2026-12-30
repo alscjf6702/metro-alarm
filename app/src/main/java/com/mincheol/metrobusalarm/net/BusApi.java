@@ -29,6 +29,8 @@ import javax.xml.parsers.DocumentBuilderFactory;
 public class BusApi {
     private static final String GBIS = "https://apis.data.go.kr/6410000/";
     // v2.2: 서울 버스 API는 :443(https) 타임아웃, :80(http) 정상 XML 응답 (실측) → HTTP 사용
+    // v2.5: XML 응답 API이므로 Accept 헤더는 */* 를 보내고(JSON 전용 Accept 충돌 방지),
+    //       ws.bus.go.kr 은 SeoulSubwayApi.schemeCandidates 가 https(443) 폴백을 시도하지 않는다.
     private static final String SEOUL = "http://ws.bus.go.kr/api/rest/";
 
     public static class BusArrival {
@@ -93,6 +95,44 @@ public class BusApi {
         public int isArrive1 = 0;
         public int nstnOrd1 = 0;
         public int staOrd = 0;
+    }
+
+    /**
+     * v2.5: 서울 버스 정류소(getStationByUid) 경유 노선별 실시간 도착 정보.
+     * arrmsg1 예: "3분 20초후[2번째 전]", "곧 도착", "운행종료".
+     */
+    public static class SeoulStopArrival {
+        public String rtNm = "";            // 노선번호 (예: 360)
+        public String busRouteAbrv = "";     // 노선 약칭
+        public String busRouteId = "";
+        public String arrmsg1 = "";
+        public String arrmsg2 = "";
+        public String adirection = "";       // 방향
+        public String firstTm = "";
+        public String lastTm = "";
+        public String term = "";             // 배차간격(분)
+        public String routeType = "";
+        public String stationNm1 = "";
+        public String vehId1 = "";
+        public String isArrive1 = "";
+        public String staOrd = "";
+        public String nextBus = "";
+
+        public String routeLabel() {
+            String n = rtNm == null ? "" : rtNm.trim();
+            String a = busRouteAbrv == null ? "" : busRouteAbrv.trim();
+            if (n.isEmpty()) n = a;
+            if (n.isEmpty()) return "버스";
+            return n.endsWith("번") ? n : n + "번";
+        }
+
+        /** 운행 여부 휴리스틱: 도착 메시지에 운행종료가 있거나 첫차/발차 전 표시인 경우. */
+        public String statusLabel() {
+            String m = arrmsg1 == null ? "" : arrmsg1.trim();
+            if (m.contains("운행종료") || m.contains("운행 종료")) return "운행 종료";
+            if (m.contains("출발대기")) return "운행 대기";
+            return "운행 중";
+        }
     }
 
     // ---------- 공통 유틸 ----------
@@ -169,7 +209,7 @@ public class BusApi {
     public static List<BusStop> searchGbisStations(String key, String keyword) throws Exception {
         String url = GBIS + "busstationservice/v2/getBusStationListv2?format=json&serviceKey=" + encKey(key)
                 + "&keyword=" + enc(keyword);
-        JSONArray arr = gbisItems(SeoulSubwayApi.httpGet(url));
+        JSONArray arr = gbisItems(SeoulSubwayApi.httpGet(url, SeoulSubwayApi.ACCEPT_ANY));
         List<BusStop> list = new ArrayList<>();
         for (int i = 0; i < arr.length(); i++) {
             JSONObject o = arr.optJSONObject(i);
@@ -191,7 +231,7 @@ public class BusApi {
     public static List<BusStop> getGbisAround(String key, double lat, double lng) throws Exception {
         String url = GBIS + "busstationservice/v2/getBusStationAroundListv2?format=json&serviceKey=" + encKey(key)
                 + "&x=" + lng + "&y=" + lat;
-        JSONArray arr = gbisItems(SeoulSubwayApi.httpGet(url));
+        JSONArray arr = gbisItems(SeoulSubwayApi.httpGet(url, SeoulSubwayApi.ACCEPT_ANY));
         List<BusStop> list = new ArrayList<>();
         for (int i = 0; i < arr.length(); i++) {
             JSONObject o = arr.optJSONObject(i);
@@ -213,7 +253,7 @@ public class BusApi {
     public static List<BusArrival> getGbisArrivals(String key, String stationId) throws Exception {
         String url = GBIS + "busarrivalservice/v2/getBusArrivalListv2?format=json&serviceKey=" + encKey(key)
                 + "&stationId=" + enc(stationId);
-        JSONArray arr = gbisItems(SeoulSubwayApi.httpGet(url));
+        JSONArray arr = gbisItems(SeoulSubwayApi.httpGet(url, SeoulSubwayApi.ACCEPT_ANY));
         List<BusArrival> list = new ArrayList<>();
         for (int i = 0; i < arr.length(); i++) {
             JSONObject o = arr.optJSONObject(i);
@@ -225,7 +265,7 @@ public class BusApi {
     public static BusArrival getGbisArrivalItem(String key, String stationId, String routeId, int staOrder) throws Exception {
         String url = GBIS + "busarrivalservice/v2/getBusArrivalItemv2?format=json&serviceKey=" + encKey(key)
                 + "&stationId=" + enc(stationId) + "&routeId=" + enc(routeId) + "&staOrder=" + staOrder;
-        JSONArray arr = gbisItems(SeoulSubwayApi.httpGet(url));
+        JSONArray arr = gbisItems(SeoulSubwayApi.httpGet(url, SeoulSubwayApi.ACCEPT_ANY));
         if (arr.length() == 0) return null;
         return parseGbisArrival(arr.optJSONObject(0));
     }
@@ -250,7 +290,7 @@ public class BusApi {
     public static List<GbisRoute> searchGbisRoutes(String key, String keyword) throws Exception {
         String url = GBIS + "busrouteservice/v2/getBusRouteListv2?format=json&serviceKey=" + encKey(key)
                 + "&keyword=" + enc(keyword);
-        JSONArray arr = gbisItems(SeoulSubwayApi.httpGet(url));
+        JSONArray arr = gbisItems(SeoulSubwayApi.httpGet(url, SeoulSubwayApi.ACCEPT_ANY));
         List<GbisRoute> list = new ArrayList<>();
         for (int i = 0; i < arr.length(); i++) {
             JSONObject o = arr.optJSONObject(i);
@@ -271,7 +311,7 @@ public class BusApi {
     public static List<RouteStation> getGbisRouteStations(String key, String routeId) throws Exception {
         String url = GBIS + "busrouteservice/v2/getBusRouteStationListv2?format=json&serviceKey=" + encKey(key)
                 + "&routeId=" + enc(routeId);
-        JSONArray arr = gbisItems(SeoulSubwayApi.httpGet(url));
+        JSONArray arr = gbisItems(SeoulSubwayApi.httpGet(url, SeoulSubwayApi.ACCEPT_ANY));
         List<RouteStation> list = new ArrayList<>();
         for (int i = 0; i < arr.length(); i++) {
             JSONObject o = arr.optJSONObject(i);
@@ -326,7 +366,7 @@ public class BusApi {
 
     public static List<BusStop> searchSeoulStations(String key, String name) throws Exception {
         String url = SEOUL + "stationinfo/getStationByName?serviceKey=" + encKey(key) + "&stSrch=" + enc(name);
-        List<Map<String, String>> items = parseSeoulXml(SeoulSubwayApi.httpGet(url));
+        List<Map<String, String>> items = parseSeoulXml(SeoulSubwayApi.httpGet(url, SeoulSubwayApi.ACCEPT_ANY));
         List<BusStop> list = new ArrayList<>();
         for (Map<String, String> m : items) {
             // 서울 버스 API: tmX = 경도, tmY = 위도
@@ -347,7 +387,7 @@ public class BusApi {
     public static List<BusStop> getSeoulAround(String key, double lat, double lng, int radiusMeters) throws Exception {
         String url = SEOUL + "stationinfo/getStationByPos?serviceKey=" + encKey(key)
                 + "&tmX=" + lng + "&tmY=" + lat + "&radius=" + radiusMeters;
-        List<Map<String, String>> items = parseSeoulXml(SeoulSubwayApi.httpGet(url));
+        List<Map<String, String>> items = parseSeoulXml(SeoulSubwayApi.httpGet(url, SeoulSubwayApi.ACCEPT_ANY));
         List<BusStop> list = new ArrayList<>();
         for (Map<String, String> m : items) {
             // 서울 버스 API: tmX = 경도, tmY = 위도
@@ -366,7 +406,7 @@ public class BusApi {
 
     public static List<SeoulRoute> searchSeoulRoutes(String key, String routeName) throws Exception {
         String url = SEOUL + "busRouteInfo/getBusRouteList?serviceKey=" + encKey(key) + "&strSrch=" + enc(routeName);
-        List<Map<String, String>> items = parseSeoulXml(SeoulSubwayApi.httpGet(url));
+        List<Map<String, String>> items = parseSeoulXml(SeoulSubwayApi.httpGet(url, SeoulSubwayApi.ACCEPT_ANY));
         List<SeoulRoute> list = new ArrayList<>();
         for (Map<String, String> m : items) {
             SeoulRoute r = new SeoulRoute();
@@ -381,7 +421,7 @@ public class BusApi {
 
     public static List<RouteStation> getSeoulRouteStations(String key, String busRouteId) throws Exception {
         String url = SEOUL + "busRouteInfo/getStaionByRoute?serviceKey=" + encKey(key) + "&busRouteId=" + enc(busRouteId);
-        List<Map<String, String>> items = parseSeoulXml(SeoulSubwayApi.httpGet(url));
+        List<Map<String, String>> items = parseSeoulXml(SeoulSubwayApi.httpGet(url, SeoulSubwayApi.ACCEPT_ANY));
         List<RouteStation> list = new ArrayList<>();
         for (Map<String, String> m : items) {
             RouteStation r = new RouteStation();
@@ -401,7 +441,7 @@ public class BusApi {
     public static SeoulArrival getSeoulArrival(String key, String stId, String busRouteId, int ord) throws Exception {
         String url = SEOUL + "arrive/getArrInfoByRoute?serviceKey=" + encKey(key) + "&stId=" + enc(stId)
                 + "&busRouteId=" + enc(busRouteId) + "&ord=" + ord;
-        List<Map<String, String>> items = parseSeoulXml(SeoulSubwayApi.httpGet(url));
+        List<Map<String, String>> items = parseSeoulXml(SeoulSubwayApi.httpGet(url, SeoulSubwayApi.ACCEPT_ANY));
         if (items.isEmpty()) return null;
         Map<String, String> m = items.get(0);
         SeoulArrival a = new SeoulArrival();
@@ -415,6 +455,39 @@ public class BusApi {
         a.nstnOrd1 = (int) parseDouble(get(m, "nstnOrd1"));
         a.staOrd = (int) parseDouble(get(m, "staOrd"));
         return a;
+    }
+
+    /** v2.5: 서울 버스 정류소(ARS 번호) 경유 노선별 실시간 도착 정보 (stationinfo/getStationByUid). */
+    public static List<SeoulStopArrival> getSeoulArrivals(String key, String arsId) throws Exception {
+        if (arsId == null || arsId.trim().isEmpty()) throw new IOException("서울 정류소 번호(ARS)가 비어 있습니다.");
+        String url = SEOUL + "stationinfo/getStationByUid?serviceKey=" + encKey(key) + "&arsId=" + enc(arsId.trim());
+        return parseSeoulStopArrivalsXml(SeoulSubwayApi.httpGet(url, SeoulSubwayApi.ACCEPT_ANY));
+    }
+
+    /** v2.5: getStationByUid XML → SeoulStopArrival 목록 (단위 테스트 가능한 공개 파서). */
+    public static List<SeoulStopArrival> parseSeoulStopArrivalsXml(String xml) throws Exception {
+        List<Map<String, String>> items = parseSeoulXml(xml);
+        List<SeoulStopArrival> out = new ArrayList<>();
+        for (Map<String, String> m : items) {
+            SeoulStopArrival a = new SeoulStopArrival();
+            a.rtNm = get(m, "rtNm");
+            a.busRouteAbrv = get(m, "busRouteAbrv");
+            a.busRouteId = get(m, "busRouteId");
+            a.arrmsg1 = get(m, "arrmsg1");
+            a.arrmsg2 = get(m, "arrmsg2");
+            a.adirection = get(m, "adirection");
+            a.firstTm = get(m, "firstTm");
+            a.lastTm = get(m, "lastTm");
+            a.term = get(m, "term");
+            a.routeType = get(m, "routeType");
+            a.stationNm1 = get(m, "stationNm1");
+            a.vehId1 = get(m, "vehId1");
+            a.isArrive1 = get(m, "isArrive1");
+            a.staOrd = get(m, "staOrd");
+            a.nextBus = get(m, "nextBus");
+            out.add(a);
+        }
+        return out;
     }
 
     private static String get(Map<String, String> m, String k) {

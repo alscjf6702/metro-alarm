@@ -413,6 +413,60 @@ public class SubwayRepository {
         return legs;
     }
 
+    /**
+     * v2.5: 같은 노선(lineId) 안에서 from → to 구간의 정류장 목록을 SubwayData 그래프에서 다시 계산한다.
+     * 1호선(구로 분기)처럼 한 노선이 여러 지선(branches)으로 이어진 경우도 노선 내부 간선만으로 탐색하므로
+     * 신길 → 구로 → 병점 같은 구간을 정확히 양방향으로 구할 수 있다. 찾지 못하면 null.
+     */
+    public List<StopPoint> lineStopsBetween(String lineId, String from, String to) {
+        if (lineId == null || lineId.isEmpty() || from == null || to == null
+                || from.isEmpty() || to.isEmpty() || from.equals(to)) return null;
+        LineInfo li = lines.get(lineId);
+        Map<String, List<Edge>> adj = lineAdj.get(lineId);
+        if (li == null || adj == null || !adj.containsKey(from) || !adj.containsKey(to)) return null;
+
+        Map<String, Double> dist = new HashMap<>();
+        Map<String, String> prev = new HashMap<>();
+        PriorityQueue<Node> pq = new PriorityQueue<>(new Comparator<Node>() {
+            @Override
+            public int compare(Node a, Node b) {
+                return Double.compare(a.cost, b.cost);
+            }
+        });
+        dist.put(from, 0.0);
+        prev.put(from, null);
+        pq.add(new Node(0.0, from, lineId));
+        while (!pq.isEmpty()) {
+            Node n = pq.poll();
+            Double known = dist.get(n.station);
+            if (known == null || n.cost > known + 1e-6) continue;
+            if (n.station.equals(to)) break;
+            List<Edge> edges = adj.get(n.station);
+            if (edges == null) continue;
+            for (Edge e : edges) {
+                double nc = n.cost + e.sec;
+                Double old = dist.get(e.to);
+                if (old == null || nc < old - 1e-6) {
+                    dist.put(e.to, nc);
+                    prev.put(e.to, n.station);
+                    pq.add(new Node(nc, e.to, lineId));
+                }
+            }
+        }
+        if (!dist.containsKey(to)) return null;
+        LinkedList<String> names = new LinkedList<>();
+        String cur = to;
+        int guard = 0;
+        while (cur != null && guard++ < 500) {
+            names.addFirst(cur);
+            cur = prev.get(cur);
+        }
+        if (names.size() < 2 || !from.equals(names.getFirst()) || !to.equals(names.getLast())) return null;
+        List<StopPoint> out = new ArrayList<>();
+        for (String name : names) out.add(stopPoint(name, li));
+        return out;
+    }
+
     private RouteLeg newLeg(LineInfo li, String lid, String station) {
         RouteLeg leg = new RouteLeg();
         leg.type = RouteLeg.TYPE_SUBWAY;

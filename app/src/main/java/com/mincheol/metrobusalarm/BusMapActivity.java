@@ -22,12 +22,16 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
 
+import com.mincheol.metrobusalarm.core.BusArrivalFormatter;
+import com.mincheol.metrobusalarm.core.BusSearchStatus;
 import com.mincheol.metrobusalarm.data.AppPrefs;
 import com.mincheol.metrobusalarm.data.BusStopSeed;
 import com.mincheol.metrobusalarm.data.RouteStore;
@@ -76,9 +80,12 @@ public class BusMapActivity extends AppCompatActivity {
     private AppPrefs prefs;
     private WebView webView;
     private EditText searchEt;
-    private TextView mapStatus, cardName, cardSub;
+    private TextView mapStatus, cardName, cardSub, cardArrivalsStatus;
     private View stopCard;
+    private ScrollView cardArrivalsScroll;
+    private LinearLayout cardArrivalsList;
     private Button cardBoard, cardAlight;
+    private int arrivalSeq = 0;
 
     private final List<BusStop> baseStops = new ArrayList<>();      // 내장 90곳 + 직접 등록
     private final List<BusStop> nearbyStops = new ArrayList<>();    // 주변(GBIS/서울)
@@ -170,6 +177,9 @@ public class BusMapActivity extends AppCompatActivity {
         cardSub = findViewById(R.id.busCardSub);
         cardBoard = findViewById(R.id.busCardBoard);
         cardAlight = findViewById(R.id.busCardAlight);
+        cardArrivalsStatus = findViewById(R.id.busCardArrivalsStatus);
+        cardArrivalsScroll = findViewById(R.id.busCardArrivalsScroll);
+        cardArrivalsList = findViewById(R.id.busCardArrivalsList);
         webView = findViewById(R.id.busMapWeb);
 
         Intent intent = getIntent();
@@ -204,6 +214,7 @@ public class BusMapActivity extends AppCompatActivity {
             @Override
             public void onClick(View v) {
                 selectedStop = null;
+                arrivalSeq++;
                 stopCard.setVisibility(View.GONE);
                 if (webView != null) webView.evaluateJavascript("window.clearSelection()", null);
             }
@@ -399,6 +410,7 @@ public class BusMapActivity extends AppCompatActivity {
     private void handleStopTap(int index) {
         if (index < 0 || index >= shown.size()) {
             selectedStop = null;
+            arrivalSeq++;
             stopCard.setVisibility(View.GONE);
             return;
         }
@@ -406,6 +418,193 @@ public class BusMapActivity extends AppCompatActivity {
         cardName.setText(selectedStop.name);
         cardSub.setText(selectedStop.subtitle());
         stopCard.setVisibility(View.VISIBLE);
+        // v2.5: 핀을 탭하면 해당 정류장의 경유 버스 목록 + 실시간 도착 정보를 불러온다.
+        loadStopArrivals(selectedStop);
+    }
+
+    private int dp(int v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+
+    /**
+     * v2.5: 정류장 핀 탭 → 도착 정보 비동기 조회.
+     * - 경기 GBIS(source GBIS, stationId) → BusApi.getGbisArrivals
+     * - 서울(arsId=mobileNo 또는 서울 정류장) → BusApi.getSeoulArrivals
+     * - 내장·직접 등록 정류장(ID 없음)은 이름으로 경기 → 서울 정류소를 찾아 조회
+     * 빠르게 다른 핀을 누르면 arrivalSeq 로 이전 응답을 버린다.
+     */
+    private void loadStopArrivals(final BusStop stop) {
+        final int seq = ++arrivalSeq;
+        if (stop == null) return;
+        cardArrivalsList.removeAllViews();
+        cardArrivalsScroll.setVisibility(View.GONE);
+        cardArrivalsStatus.setVisibility(View.VISIBLE);
+        final String key = prefs.getDataKey();
+        if (key == null || key.trim().isEmpty()) {
+            cardArrivalsStatus.setText("공공데이터포털 키가 없어 실시간 도착 정보를 불러올 수 없어요. 설정에서 키를 넣어 주세요.");
+            return;
+        }
+        cardArrivalsStatus.setText("🚌 " + stop.name + " 도착 정보를 불러오는 중…");
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final List<BusArrivalFormatter.Row> rows = new ArrayList<>();
+                String err = null;
+                String note = null;
+                try {
+                    boolean gbis = "GBIS".equals(stop.source) && stop.stationId != null && !stop.stationId.isEmpty();
+                    boolean seoul = "SEOUL".equals(stop.source) && stop.mobileNo != null && !stop.mobileNo.isEmpty();
+                    if (gbis) {
+                        for (BusApi.BusArrival a : BusApi.getGbisArrivals(key, stop.stationId)) {
+                            rows.add(BusArrivalFormatter.fromGbis(a));
+                        }
+                    } else if (seoul) {
+                        for (BusApi.SeoulStopArrival a : BusApi.getSeoulArrivals(key, stop.mobileNo)) {
+                            rows.add(BusArrivalFormatter.fromSeoul(a));
+                        }
+                    } else {
+                        // ID가 없는 내장·직접 등록 정류장: 이름으로 경기 GBIS → 서울 순으로 정류소를 찾는다
+                        BusStop resolved = null;
+                        boolean resolvedSeoul = false;
+                        try {
+                            resolved = nearestStop(stop, BusApi.searchGbisStations(key, stop.name));
+                        } catch (Exception e) {
+                            err = shortMsg(e);
+                        }
+                        if (resolved == null) {
+                            try {
+                                BusStop sBest = nearestStop(stop, BusApi.searchSeoulStations(key, stop.name));
+                                if (sBest != null && sBest.mobileNo != null && !sBest.mobileNo.isEmpty()) {
+                                    resolved = sBest;
+                                    resolvedSeoul = true;
+                                }
+                            } catch (Exception e) {
+                                if (err == null) err = shortMsg(e);
+                            }
+                        }
+                        if (resolved == null) {
+                            note = "이 정류장은 온라인 정류소 ID를 찾지 못해 도착 정보를 볼 수 없어요"
+                                    + (err == null ? "" : " (" + shortMsg(err) + ")")
+                                    + ". 경기·서울 검색 결과에서 정류장을 골라 주세요.";
+                        } else if (resolvedSeoul) {
+                            for (BusApi.SeoulStopArrival a : BusApi.getSeoulArrivals(key, resolved.mobileNo)) {
+                                rows.add(BusArrivalFormatter.fromSeoul(a));
+                            }
+                        } else {
+                            for (BusApi.BusArrival a : BusApi.getGbisArrivals(key, resolved.stationId)) {
+                                rows.add(BusArrivalFormatter.fromGbis(a));
+                            }
+                        }
+                    }
+                } catch (Exception e) {
+                    err = shortMsg(e);
+                }
+                final String ferr = err;
+                final String fnote = note;
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (seq != arrivalSeq) return;
+                        if (isFinishing() || isDestroyed()) return;
+                        if (selectedStop != stop || stopCard.getVisibility() != View.VISIBLE) return;
+                        renderStopArrivals(rows, ferr, fnote);
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private static String shortMsg(Exception e) {
+        if (e == null) return "";
+        String m = e.getMessage();
+        if (m == null || m.trim().isEmpty()) m = e.getClass().getSimpleName();
+        return shortMsg(m);
+    }
+
+    private static String shortMsg(String msg) {
+        if (msg == null) return "";
+        String m = msg.replace('\n', ' ').trim();
+        return m.length() > 80 ? m.substring(0, 80) + "…" : m;
+    }
+
+    private static BusStop nearestStop(BusStop target, List<BusStop> cands) {
+        if (target == null || cands == null || cands.isEmpty()) return null;
+        String tn = target.name == null ? "" : target.name.replace(" ", "");
+        BusStop best = null;
+        double bestD = Double.MAX_VALUE;
+        for (BusStop c : cands) {
+            if (c == null) continue;
+            boolean nameEq = c.name != null && c.name.replace(" ", "").equals(tn);
+            double d;
+            if (target.lat != 0.0 && c.lat != 0.0) {
+                d = SubwayRepository.haversineMeters(target.lat, target.lng, c.lat, c.lng);
+            } else {
+                d = nameEq ? 0.0 : Double.MAX_VALUE;
+            }
+            if (!(nameEq || d < 400.0)) continue;
+            if (!nameEq && d > 0.0) d += 1.0; // 같은 이름이면 거리보다 우선
+            if (d < bestD) {
+                bestD = d;
+                best = c;
+            }
+        }
+        return best;
+    }
+
+    private void renderStopArrivals(List<BusArrivalFormatter.Row> rows, String err, String note) {
+        cardArrivalsList.removeAllViews();
+        if (note != null) {
+            cardArrivalsStatus.setText(note);
+            cardArrivalsScroll.setVisibility(View.GONE);
+            return;
+        }
+        if (err != null) {
+            cardArrivalsStatus.setText("도착 정보를 불러오지 못했어요 · " + err);
+            cardArrivalsScroll.setVisibility(View.GONE);
+            return;
+        }
+        if (rows == null || rows.isEmpty()) {
+            cardArrivalsStatus.setText("이 정류장에 도착 예정인 버스가 없어요 (운행 시간이 아닐 수 있어요).");
+            cardArrivalsScroll.setVisibility(View.GONE);
+            return;
+        }
+        cardArrivalsStatus.setText("🚌 경유 버스 " + rows.size() + "개 · 실시간 도착 정보");
+        int limit = Math.min(rows.size(), 8);
+        for (int i = 0; i < limit; i++) {
+            BusArrivalFormatter.Row r = rows.get(i);
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.VERTICAL);
+            row.setPadding(0, dp(4), 0, dp(4));
+
+            TextView t1 = new TextView(this);
+            t1.setText(r.route + (r.ended ? " · 운행 종료" : ""));
+            t1.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
+            t1.setTextSize(13.5f);
+            t1.setTypeface(null, android.graphics.Typeface.BOLD);
+            row.addView(t1);
+
+            StringBuilder sb = new StringBuilder();
+            sb.append(r.arrival.isEmpty() ? "도착 정보 없음" : r.arrival);
+            if (r.stops != null && !r.stops.isEmpty() && !r.stops.equals(r.arrival)) {
+                sb.append(" · ").append(r.stops);
+            }
+            if (r.extra != null && !r.extra.isEmpty()) {
+                sb.append(" · ").append(r.extra);
+            }
+            TextView t2 = new TextView(this);
+            t2.setText(sb.toString());
+            boolean soon = r.arrival != null && r.arrival.contains("곧");
+            t2.setTextColor(ContextCompat.getColor(this, r.ended ? R.color.danger : (soon ? R.color.ok : R.color.warn)));
+            t2.setTextSize(12.5f);
+            row.addView(t2);
+
+            cardArrivalsList.addView(row);
+        }
+        cardArrivalsScroll.setVisibility(View.VISIBLE);
+        // 카드가 화면을 다 덮지 않도록 최대 4줄 높이로 제한하고 나머지는 스크롤
+        android.view.ViewGroup.LayoutParams lp = cardArrivalsScroll.getLayoutParams();
+        lp.height = dp(46) * Math.min(limit, 4) + dp(16);
+        cardArrivalsScroll.setLayoutParams(lp);
     }
 
     private void returnStop(String role) {
@@ -427,30 +626,76 @@ public class BusMapActivity extends AppCompatActivity {
         final String key = prefs.getDataKey();
         if (key.isEmpty()) return;
         final int seq = ++searchSeq;
-        mapStatus.setText("'" + q + "' 온라인 검색 중… (경기도 · 서울)");
+        final List<BusStop> gbisFound = new ArrayList<>();
+        final List<BusStop> seoulFound = new ArrayList<>();
+        final boolean[] done = new boolean[]{false, false};
+        final int[] counts = new int[]{0, 0};
+        final String[] errs = new String[]{null, null};
+        mapStatus.setText("'" + q + "' " + BusSearchStatus.build(false, 0, null, false, 0, null));
+        final Runnable apply = new Runnable() {
+            @Override
+            public void run() {
+                if (seq != searchSeq) return;
+                if (isFinishing() || isDestroyed()) return;
+                if (!q.equals(query.trim())) return;
+                searchResults.clear();
+                searchResults.addAll(gbisFound);
+                searchResults.addAll(seoulFound);
+                rebuildShown();
+                mapStatus.setText("'" + q + "' · " + BusSearchStatus.build(done[0], counts[0], errs[0],
+                        done[1], counts[1], errs[1]));
+                if (!searchResults.isEmpty() && mapReady) {
+                    webView.evaluateJavascript("window.fitToStops()", null);
+                }
+            }
+        };
+        // v2.5: 경기 GBIS 와 서울 버스를 병렬 호출 → 서울 타임아웃이어도 경기 결과(예: 동탄)는 먼저 뜸
         new Thread(new Runnable() {
             @Override
             public void run() {
-                final List<BusStop> found = new ArrayList<>();
+                final List<BusStop> got = new ArrayList<>();
+                String err = null;
                 try {
-                    found.addAll(BusApi.searchGbisStations(key, q));
-                } catch (Exception ignored) {
+                    got.addAll(BusApi.searchGbisStations(key, q));
+                } catch (Exception e) {
+                    err = shortMsg(e);
                 }
-                try {
-                    found.addAll(BusApi.searchSeoulStations(key, q));
-                } catch (Exception ignored) {
-                }
+                final String ferr = err;
                 runOnUiThread(new Runnable() {
                     @Override
                     public void run() {
                         if (seq != searchSeq) return;
-                        if (!q.equals(query.trim())) return;
-                        searchResults.clear();
-                        searchResults.addAll(found);
-                        rebuildShown();
-                        if (!searchResults.isEmpty() && mapReady) {
-                            webView.evaluateJavascript("window.fitToStops()", null);
-                        }
+                        gbisFound.clear();
+                        gbisFound.addAll(got);
+                        counts[0] = got.size();
+                        errs[0] = ferr;
+                        done[0] = true;
+                        apply.run();
+                    }
+                });
+            }
+        }).start();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final List<BusStop> got = new ArrayList<>();
+                String err = null;
+                try {
+                    got.addAll(BusApi.searchSeoulStations(key, q));
+                } catch (Exception e) {
+                    err = shortMsg(e);
+                }
+                final String ferr = err;
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (seq != searchSeq) return;
+                        seoulFound.clear();
+                        seoulFound.addAll(got);
+                        counts[1] = got.size();
+                        errs[1] = ferr;
+                        done[1] = true;
+                        apply.run();
                     }
                 });
             }
@@ -462,6 +707,7 @@ public class BusMapActivity extends AppCompatActivity {
         if (key.isEmpty()) return;
         lastNearLat = lat;
         lastNearLng = lng;
+        // v2.5: 경기 GBIS 와 서울 주변 정류장을 병렬로 불러와 먼저 도착한 쪽을 즉시 반영
         new Thread(new Runnable() {
             @Override
             public void run() {
@@ -470,29 +716,42 @@ public class BusMapActivity extends AppCompatActivity {
                     found.addAll(BusApi.getGbisAround(key, lat, lng));
                 } catch (Exception ignored) {
                 }
+                if (!found.isEmpty()) mergeNearbyStops(found);
+            }
+        }).start();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final List<BusStop> found = new ArrayList<>();
                 try {
                     found.addAll(BusApi.getSeoulAround(key, lat, lng, 800));
                 } catch (Exception ignored) {
                 }
-                if (found.isEmpty()) return;
-                runOnUiThread(new Runnable() {
-                    @Override
-                    public void run() {
-                        Set<String> existing = new HashSet<>();
-                        for (BusStop s : nearbyStops) existing.add(dedupeKey(s));
-                        boolean added = false;
-                        for (BusStop s : found) {
-                            if (s == null || (s.lat == 0.0 && s.lng == 0.0)) continue;
-                            if (existing.add(dedupeKey(s))) {
-                                nearbyStops.add(s);
-                                added = true;
-                            }
-                        }
-                        if (added) rebuildShown();
-                    }
-                });
+                if (!found.isEmpty()) mergeNearbyStops(found);
             }
         }).start();
+    }
+
+    private void mergeNearbyStops(final List<BusStop> found) {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (isFinishing() || isDestroyed()) return;
+                Set<String> existing = new HashSet<>();
+                for (BusStop s : nearbyStops) existing.add(dedupeKey(s));
+                boolean added = false;
+                for (BusStop s : found) {
+                    if (s == null || (s.lat == 0.0 && s.lng == 0.0)) continue;
+                    if (existing.add(dedupeKey(s))) {
+                        nearbyStops.add(s);
+                        added = true;
+                    }
+                }
+                if (!added) return;
+                String q = query == null ? "" : query.trim().replace(" ", "");
+                if (q.isEmpty()) rebuildShown();
+            }
+        });
     }
 
     private static String dedupeKey(BusStop s) {
@@ -503,6 +762,7 @@ public class BusMapActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        arrivalSeq++;
         ui.removeCallbacks(searchDebounce);
         if (webView != null) {
             try {

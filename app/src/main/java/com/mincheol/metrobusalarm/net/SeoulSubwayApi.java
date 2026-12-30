@@ -12,6 +12,7 @@ import java.net.URL;
 import java.net.URLEncoder;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * 서울 열린데이터광장 실시간 지하철 API.
@@ -21,6 +22,15 @@ import java.util.List;
 public class SeoulSubwayApi {
     // v2.2: swopenapi는 https가 막히는 망이 있어(실측 https 타임아웃, http 정상) HTTP를 먼저 시도한다.
     private static final String BASE = "http://swopenapi.seoul.go.kr/api/subway/";
+
+    // v2.5: 연결/읽기 타임아웃을 여유 있게 늘림 (기존 5000/8000ms)
+    public static final int CONNECT_TIMEOUT_MS = 8000;
+    public static final int READ_TIMEOUT_MS = 10000;
+    public static final String ACCEPT_JSON = "application/json";
+    /** v2.5: XML 응답 API(서울 버스 등)용 — JSON 전용 Accept 헤더 충돌 방지. */
+    public static final String ACCEPT_ANY = "*/*";
+    /** 서울 버스 API 호스트: 443(https)이 막혀 있어 https 폴백을 시도하지 않는다. */
+    public static final String SEOUL_BUS_HOST = "ws.bus.go.kr";
 
     public static class Arrival {
         public String subwayId = "";
@@ -118,35 +128,104 @@ public class SeoulSubwayApi {
     }
 
     /**
+     * v2.5: 실패 원인을 보존하기 위해 시도할 스킴 후보를 계산한다.
+     * - ws.bus.go.kr(서울 버스)은 443이 막혀 있으므로 http:// 원래 주소만 시도하고 https 폴백을 하지 않는다.
+     * - 그 외 http:// 주소는 [http, https], https:// 주소는 [https, http] 순서로 시도한다.
+     */
+    public static String[] schemeCandidates(String urlStr) {
+        if (urlStr == null || urlStr.isEmpty()) return new String[0];
+        boolean http = urlStr.startsWith("http://");
+        boolean https = urlStr.startsWith("https://");
+        if (!http && !https) return new String[]{urlStr};
+        if (isNoHttpsFallbackHost(urlStr)) return new String[]{urlStr};
+        String alt = http ? "https://" + urlStr.substring(7) : "http://" + urlStr.substring(8);
+        return new String[]{urlStr, alt};
+    }
+
+    static boolean isNoHttpsFallbackHost(String urlStr) {
+        try {
+            String host = new URL(urlStr).getHost();
+            return host != null && host.toLowerCase(Locale.US).equals(SEOUL_BUS_HOST);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static String schemeLabel(String url) {
+        if (url == null) return "";
+        if (url.startsWith("https://")) return "https";
+        if (url.startsWith("http://")) return "http";
+        return "";
+    }
+
+    static String safeMessage(IOException e) {
+        if (e == null) return "";
+        String m = e.getMessage();
+        if (m == null || m.trim().isEmpty()) m = e.getClass().getSimpleName();
+        return m;
+    }
+
+    /**
+     * v2.5: 첫 번째(원래 http://) 시도 오류와 두 번째(https:// 폴백) 시도 오류를 둘 다 보존해 문구로 만든다.
+     * 예: "http 오류: ... / https 오류: ..."
+     */
+    public static String formatDualFailure(String firstUrl, IOException first, String secondUrl, IOException second) {
+        String l1 = schemeLabel(firstUrl);
+        String l2 = schemeLabel(secondUrl);
+        String a = (l1.isEmpty() ? "" : l1 + " ") + "오류: " + safeMessage(first);
+        String b = (l2.isEmpty() ? "" : l2 + " ") + "오류: " + safeMessage(second);
+        return a + " / " + b;
+    }
+
+    /**
      * 인자로 받은 URL을 먼저 시도하고, 실패하면 반대 스킴(http↔https)으로 폴백한다.
      * v2.2: BASE가 http이므로 swopenapi는 http 먼저, 다른 https API는 https 먼저 시도된다.
+     * v2.5: ws.bus.go.kr은 https 폴백 없이 http 오류를 그대로 보여 주고, 폴백을 시도한 경우에는
+     *       원래 시도 오류와 폴백 오류를 함께 보여 준다(원인 덮어쓰기 방지).
      */
     public static String httpGet(String urlStr) throws IOException {
-        String alt = urlStr.startsWith("https://") ? urlStr.replace("https://", "http://")
-                : (urlStr.startsWith("http://") ? urlStr.replace("http://", "https://") : urlStr);
-        String[] urls = alt.equals(urlStr) ? new String[]{urlStr} : new String[]{urlStr, alt};
-        IOException last = null;
+        return httpGet(urlStr, ACCEPT_JSON);
+    }
+
+    public static String httpGet(String urlStr, String accept) throws IOException {
+        String[] urls = schemeCandidates(urlStr);
+        IOException primaryErr = null;
+        String primaryUrl = null;
+        IOException fallbackErr = null;
+        String fallbackUrl = null;
+        int attempts = 0;
         for (String u : urls) {
+            attempts++;
             HttpURLConnection conn = null;
             try {
                 URL url = new URL(u);
                 conn = (HttpURLConnection) url.openConnection();
-                conn.setConnectTimeout(5000);
-                conn.setReadTimeout(8000);
+                conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
+                conn.setReadTimeout(READ_TIMEOUT_MS);
                 conn.setRequestMethod("GET");
-                conn.setRequestProperty("Accept", "application/json");
+                conn.setRequestProperty("Accept", accept == null ? ACCEPT_ANY : accept);
                 int code = conn.getResponseCode();
                 InputStream is = (code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream();
                 String body = readAll(is);
                 if (code >= 200 && code < 300) return body;
-                last = new IOException("HTTP " + code + (body != null && !body.isEmpty() ? " · " + trim(body) : ""));
+                throw new IOException("HTTP " + code + (body != null && !body.isEmpty() ? " · " + trim(body) : ""));
             } catch (IOException e) {
-                last = e;
+                if (primaryErr == null) {
+                    primaryErr = e;
+                    primaryUrl = u;
+                } else {
+                    fallbackErr = e;
+                    fallbackUrl = u;
+                }
             } finally {
                 if (conn != null) conn.disconnect();
             }
         }
-        throw last != null ? last : new IOException("network error");
+        if (primaryErr == null) throw new IOException("network error");
+        if (attempts > 1 && fallbackErr != null) {
+            throw new IOException(formatDualFailure(primaryUrl, primaryErr, fallbackUrl, fallbackErr));
+        }
+        throw primaryErr;
     }
 
     public static String readAll(InputStream is) throws IOException {

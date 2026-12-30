@@ -27,6 +27,7 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ListView;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -37,6 +38,9 @@ import androidx.core.content.ContextCompat;
 
 import com.google.android.material.button.MaterialButton;
 import com.mincheol.metrobusalarm.core.AlarmState;
+import com.mincheol.metrobusalarm.core.BusSearchStatus;
+import com.mincheol.metrobusalarm.core.FavoriteOrder;
+import com.mincheol.metrobusalarm.core.RouteReverser;
 import com.mincheol.metrobusalarm.core.StatusFormatter;
 import com.mincheol.metrobusalarm.data.AppPrefs;
 import com.mincheol.metrobusalarm.data.BusStopSeed;
@@ -58,7 +62,9 @@ import java.io.InputStreamReader;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 public class MainActivity extends AppCompatActivity {
     private static final int REQ_PERMS = 100;
@@ -117,11 +123,13 @@ public class MainActivity extends AppCompatActivity {
     private TextView busStatus, busKeyNotice;
     private BusStop pendingBoardStop = null;
     private List<BusStop> seedStops = null;
+    private int stopSearchSeq = 0;
 
     // plan
     private RoutePlan draft;
     private LinearLayout draftLegsBox, favoritesBox;
     private TextView draftEmpty, favEmpty;
+    private Button planReverseBtn;
 
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
     private final Runnable uiTick = new Runnable() {
@@ -246,6 +254,7 @@ public class MainActivity extends AppCompatActivity {
         favEmpty = findViewById(R.id.favEmpty);
         draftLegsBox = findViewById(R.id.draftLegsBox);
         favoritesBox = findViewById(R.id.favoritesBox);
+        planReverseBtn = findViewById(R.id.planReverseBtn);
     }
 
     private void setupHeader() {
@@ -410,7 +419,10 @@ public class MainActivity extends AppCompatActivity {
             tabPlan.setTextColor(color(tab == 2 ? R.color.text_primary : R.color.text_secondary));
             tabTrain.setTextColor(color(tab == 3 ? R.color.text_primary : R.color.text_secondary));
         }
-        if (tab == 2) renderPlan();
+        if (tab == 2) {
+            renderPlan();
+            scrollPlanToTop();
+        }
         if (tab == 0) refreshArrivalIfAny();
         applyTabChrome();
         if (tab == 3) refreshTrainTab();
@@ -1007,6 +1019,7 @@ public class MainActivity extends AppCompatActivity {
             public void run() {
                 final String q = input.getText().toString().trim();
                 final String key = prefs.getDataKey();
+                final int seq = ++stopSearchSeq;
                 if (q.isEmpty() || key.isEmpty() || !hasDataKey()) {
                     current.clear();
                     current.addAll(allSearchableStops(q));
@@ -1014,10 +1027,40 @@ public class MainActivity extends AppCompatActivity {
                     status.setText(key.isEmpty() ? "기본·직접 등록 정류장 " + current.size() + "개 (API 키 없음)" : "검색 중…");
                     return;
                 }
+                final List<BusStop> base = allSearchableStops(q);
+                final List<BusStop> gbisList = new ArrayList<>();
+                final List<BusStop> seoulList = new ArrayList<>();
+                final boolean[] done = new boolean[]{false, false};
+                final int[] counts = new int[]{0, 0};
+                final String[] errs = new String[]{null, null};
+                final Runnable refresh = new Runnable() {
+                    @Override
+                    public void run() {
+                        if (seq != stopSearchSeq) return;
+                        if (!dialog.isShowing() || isFinishing() || isDestroyed()) return;
+                        if (!q.equals(input.getText().toString().trim())) return;
+                        current.clear();
+                        Set<String> seen = new HashSet<>();
+                        for (int s = 0; s < 2; s++) {
+                            List<BusStop> src = s == 0 ? gbisList : seoulList;
+                            for (BusStop b : src) {
+                                if (b == null) continue;
+                                if (seen.add(stopDedupeKey(b))) current.add(b);
+                            }
+                        }
+                        for (BusStop b : base) {
+                            if (seen.add(stopDedupeKey(b))) current.add(b);
+                        }
+                        adapter.notifyDataSetChanged();
+                        status.setText(BusSearchStatus.build(done[0], counts[0], errs[0],
+                                done[1], counts[1], errs[1], base.size()));
+                    }
+                };
                 current.clear();
-                current.addAll(allSearchableStops(q));
+                current.addAll(base);
                 adapter.notifyDataSetChanged();
-                status.setText("기본 목록 " + current.size() + "개 · 온라인 검색 중…");
+                status.setText(BusSearchStatus.build(false, 0, null, false, 0, null, base.size()));
+                // v2.5: 경기 GBIS와 서울 버스를 병렬로 호출 — 서울 API가 타임아웃/실패해도 경기 결과를 먼저 즉시 보여 준다.
                 new Thread(new Runnable() {
                     @Override
                     public void run() {
@@ -1026,27 +1069,44 @@ public class MainActivity extends AppCompatActivity {
                         try {
                             live.addAll(BusApi.searchGbisStations(key, q));
                         } catch (Exception e) {
-                            err = e.getMessage();
-                        }
-                        try {
-                            live.addAll(BusApi.searchSeoulStations(key, q));
-                        } catch (Exception ignored) {
+                            err = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
                         }
                         final String ferr = err;
                         runOnUiThread(new Runnable() {
                             @Override
                             public void run() {
-                                if (!dialog.isShowing()) return;
-                                if (!q.equals(input.getText().toString().trim())) return;
-                                if (live.isEmpty()) {
-                                    status.setText("온라인 검색 결과 없음" + (ferr == null ? "" : " (" + ferr + ")") + " · 기본 목록 " + current.size() + "개");
-                                    return;
-                                }
-                                current.clear();
-                                current.addAll(live);
-                                current.addAll(allSearchableStops(q));
-                                adapter.notifyDataSetChanged();
-                                status.setText("온라인 " + live.size() + "개 + 기본 목록 · 총 " + current.size() + "개");
+                                if (seq != stopSearchSeq) return;
+                                gbisList.clear();
+                                gbisList.addAll(live);
+                                counts[0] = live.size();
+                                errs[0] = ferr;
+                                done[0] = true;
+                                refresh.run();
+                            }
+                        });
+                    }
+                }).start();
+                new Thread(new Runnable() {
+                    @Override
+                    public void run() {
+                        final List<BusStop> live = new ArrayList<>();
+                        String err = null;
+                        try {
+                            live.addAll(BusApi.searchSeoulStations(key, q));
+                        } catch (Exception e) {
+                            err = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+                        }
+                        final String ferr = err;
+                        runOnUiThread(new Runnable() {
+                            @Override
+                            public void run() {
+                                if (seq != stopSearchSeq) return;
+                                seoulList.clear();
+                                seoulList.addAll(live);
+                                counts[1] = live.size();
+                                errs[1] = ferr;
+                                done[1] = true;
+                                refresh.run();
                             }
                         });
                     }
@@ -1555,6 +1615,12 @@ public class MainActivity extends AppCompatActivity {
                 .show();
     }
 
+    private static String stopDedupeKey(BusStop s) {
+        if (s == null) return "";
+        if (s.stationId != null && !s.stationId.isEmpty()) return s.source + ":" + s.stationId;
+        return (s.name == null ? "" : s.name) + "@" + Math.round(s.lat * 1e5) + "," + Math.round(s.lng * 1e5);
+    }
+
     private static class RouteCandidate {
         String source; // GBIS | SEOUL
         String id;
@@ -1801,12 +1867,54 @@ public class MainActivity extends AppCompatActivity {
                                 draft = new RoutePlan();
                                 RouteStore.clearDraft(MainActivity.this);
                                 renderPlan();
+                                scrollPlanToTop();
                             }
                         })
                         .setNegativeButton("취소", null)
                         .show();
             }
         });
+        if (planReverseBtn != null) {
+            planReverseBtn.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    reverseDraftRoute();
+                }
+            });
+        }
+    }
+
+    /** v2.5: ⇄ 역방향 — 구간 순서를 뒤집고 각 구간의 출발↔도착·정류장을 반전해 즉시 저장·표시한다. */
+    private void reverseDraftRoute() {
+        if (draft == null || draft.legs.isEmpty()) {
+            Toast.makeText(this, "먼저 경로를 구성하세요. 지하철·버스 탭에서 구간을 추가하면 역방향으로 뒤집을 수 있어요.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        RouteReverser.Result r = RouteReverser.reverse(draft.legs, repo);
+        if (!r.ok) {
+            Toast.makeText(this, r.message, Toast.LENGTH_LONG).show();
+            return;
+        }
+        draft.legs = r.legs;
+        RouteStore.saveDraft(this, draft);
+        renderPlan();
+        scrollPlanToTop();
+        if (trainPanel != null && currentTab == 3) refreshTrainTab();
+        Toast.makeText(this, r.message, Toast.LENGTH_LONG).show();
+    }
+
+    /** v2.5: 내 경로 목록이 스크롤 중간에서 다시 그려져 상단 카드가 잘려 보이지 않게 맨 위부터 보여 준다. */
+    private void scrollPlanToTop() {
+        if (planPanel instanceof ScrollView) {
+            final ScrollView sv = (ScrollView) planPanel;
+            sv.scrollTo(0, 0);
+            sv.post(new Runnable() {
+                @Override
+                public void run() {
+                    sv.scrollTo(0, 0);
+                }
+            });
+        }
     }
 
     private void saveDraftAsFavorite() {
@@ -1852,6 +1960,7 @@ public class MainActivity extends AppCompatActivity {
         draftLegsBox.removeAllViews();
         if (draft == null || draft.legs.isEmpty()) {
             draftEmpty.setVisibility(View.VISIBLE);
+            scrollPlanToTop();
             return;
         }
         draftEmpty.setVisibility(View.GONE);
@@ -1910,6 +2019,7 @@ public class MainActivity extends AppCompatActivity {
             row.addView(remove);
             draftLegsBox.addView(row);
         }
+        scrollPlanToTop();
     }
 
     private MaterialButton makeSmallButton(String text, int bg, int textColor, int strokeColor) {
@@ -1939,7 +2049,10 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
         favEmpty.setVisibility(View.GONE);
-        for (final RoutePlan fav : favs) {
+        for (int fi = 0; fi < favs.size(); fi++) {
+            final RoutePlan fav = favs.get(fi);
+            final int favIndex = fi;
+            final int favCount = favs.size();
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.VERTICAL);
             row.setBackgroundResource(R.drawable.bg_row);
@@ -1948,12 +2061,23 @@ public class MainActivity extends AppCompatActivity {
             rlp.topMargin = dp(8);
             row.setLayoutParams(rlp);
 
+            // v2.5: 제목 줄 오른쪽에 ▲/▼ 순서 이동 버튼 (맨 위 ▲ · 맨 아래 ▼ 비활성)
+            LinearLayout titleRow = new LinearLayout(this);
+            titleRow.setOrientation(LinearLayout.HORIZONTAL);
+            titleRow.setGravity(Gravity.CENTER_VERTICAL);
             TextView t1 = new TextView(this);
             t1.setText("⭐ " + (fav.name.isEmpty() ? "경로" : fav.name));
             t1.setTextColor(color(R.color.text_primary));
             t1.setTextSize(15f);
             t1.setTypeface(null, android.graphics.Typeface.BOLD);
-            row.addView(t1);
+            LinearLayout.LayoutParams t1lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            t1.setLayoutParams(t1lp);
+            titleRow.addView(t1);
+            titleRow.addView(makeFavoriteMoveButton("▲", "fav_move_up", "즐겨찾기 위로 이동",
+                    FavoriteOrder.canMoveUp(favIndex), fav, -1));
+            titleRow.addView(makeFavoriteMoveButton("▼", "fav_move_down", "즐겨찾기 아래로 이동",
+                    FavoriteOrder.canMoveDown(favIndex, favCount), fav, 1));
+            row.addView(titleRow);
 
             TextView t2 = new TextView(this);
             t2.setText(fav.summary());
@@ -2001,6 +2125,40 @@ public class MainActivity extends AppCompatActivity {
             row.addView(btns);
             favoritesBox.addView(row);
         }
+    }
+
+    /** v2.5: 즐겨찾기 카드의 ▲/▼ 이동 버튼. 비활성이면 흐리게 표시하고 클릭을 받지 않는다. */
+    private TextView makeFavoriteMoveButton(String label, String tag, String desc,
+                                            boolean enabled, final RoutePlan fav, final int delta) {
+        TextView b = new TextView(this);
+        b.setText(label);
+        b.setTextSize(13f);
+        b.setGravity(Gravity.CENTER);
+        b.setTag(tag);
+        b.setContentDescription(desc);
+        b.setBackgroundResource(R.drawable.bg_chip);
+        b.setTextColor(color(enabled ? R.color.text_primary : R.color.stroke));
+        b.setAlpha(enabled ? 1f : 0.35f);
+        b.setMinWidth(dp(38));
+        b.setMinHeight(dp(32));
+        b.setPadding(dp(10), dp(4), dp(10), dp(4));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.leftMargin = dp(6);
+        b.setLayoutParams(lp);
+        b.setEnabled(enabled);
+        b.setClickable(enabled);
+        if (enabled) {
+            b.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    if (RouteStore.moveFavorite(MainActivity.this, fav.id, delta)) {
+                        renderFavorites();
+                    }
+                }
+            });
+        }
+        return b;
     }
 
     // ================= 지하철 역 실시간 도착정보 (v2.2) =================
@@ -2124,6 +2282,8 @@ public class MainActivity extends AppCompatActivity {
                 trainSelectedStation.setVisibility(View.VISIBLE);
                 uiHandler.removeCallbacks(hideSelectedRunnable);
                 uiHandler.postDelayed(hideSelectedRunnable, 4000L);
+                // v2.5: 역 탭 → 실시간 도착 정보 + 공식 시간표 다이얼로그
+                showStationInfoDialog(info);
             }
         });
         findViewById(R.id.trainFocusBtn).setOnClickListener(new View.OnClickListener() {
@@ -2163,6 +2323,20 @@ public class MainActivity extends AppCompatActivity {
                     if (currentTab == 3 && !fullscreenMap) adjustTrainMapHeight();
                 }
             });
+        }
+    }
+
+    /**
+     * v2.5: 노선도에서 탭한 역의 실시간 도착 정보 + 공식 시간표 다이얼로그를 띄운다.
+     * 네트워크/파싱 오류가 나도 다이얼로그 안에서 안내만 하고 앱은 절대 크래시하지 않는다.
+     */
+    void showStationInfoDialog(SubwayRepository.StationInfo info) {
+        if (info == null) return;
+        try {
+            StationInfoDialog sheet = new StationInfoDialog(this, prefs, repo, info);
+            sheet.show();
+        } catch (Exception e) {
+            Toast.makeText(this, "역 정보를 여는 중 문제가 발생했어요: " + e.getMessage(), Toast.LENGTH_SHORT).show();
         }
     }
 
