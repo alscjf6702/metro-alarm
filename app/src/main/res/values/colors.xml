@@ -1,20 +1,49 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="bg">#0A0F1E</color>
-    <color name="bg_deep">#070B16</color>
-    <color name="card">#121A2E</color>
-    <color name="card2">#1A2440</color>
-    <color name="stroke">#26314F</color>
-    <color name="text_primary">#F2F6FF</color>
-    <color name="text_secondary">#9AA8C7</color>
-    <color name="accent">#3D7BFF</color>
-    <color name="accent_dark">#2A5FD0</color>
-    <color name="accent2">#00C2A8</color>
-    <color name="warn">#FFB020</color>
-    <color name="danger">#FF5A6E</color>
+    <!-- v2.6: 따뜻한 크림 라이트 파스텔 테마 (다크 네이비 테마 전면 교체) -->
+    <!-- 배경 · 표면 -->
+    <color name="bg">#FFF9F2</color>            <!-- 따듯한 크림 아이보리 -->
+    <color name="bg_deep">#FFF3E8</color>        <!-- 살짝 더 진한 크림 -->
+    <color name="card">#FFFFFF</color>           <!-- 순백 카드 -->
+    <color name="card2">#FFF1E6</color>          <!-- 피치 밀크 보조 표면 -->
+    <color name="surface_soft">#FFF1E6</color>   <!-- 보조 표면/칩 -->
+    <color name="surface_blue">#EDF4FF</color>   <!-- 소프트 블루 틴트 -->
+    <color name="stroke">#F1E5D8</color>         <!-- 아주 연한 따뜻한 테두리 -->
+    <color name="chip">#FFF1E6</color>           <!-- 피치 밀크 칩 -->
+
+    <!-- 텍스트 -->
+    <color name="text_primary">#3B312B</color>   <!-- 따뜻한 코코아 차콜 -->
+    <color name="text_secondary">#7E6E64</color> <!-- 따뜻한 보조 텍스트 -->
+    <color name="hint">#B0A095</color>           <!-- 힌트 텍스트 -->
     <color name="white">#FFFFFF</color>
-    <color name="ok">#42D392</color>
-    <color name="tab_on">#22355F</color>
+
+    <!-- 포인트 -->
+    <color name="accent">#FF7F66</color>         <!-- 부드러운 코랄 피치 -->
+    <color name="accent_dark">#C44C35</color>    <!-- 진한 코랄: 기본 버튼 배경(흰 글자 4.74:1) -->
+    <color name="coral_text">#A8402A</color>     <!-- 연한 코랄 배경 위 진한 코랄 글씨(5.2:1) -->
+    <color name="coral_pastel">#FFE8DE</color>   <!-- 선택 탭/칩 코랄 파스텔 -->
+    <color name="coral_border">#FFB7A3</color>   <!-- 코랄 파스텔 테두리 -->
+    <color name="sky">#5B8DEF</color>            <!-- 소프트 스카이 블루(장식/포인트) -->
+    <color name="accent2">#2A63C7</color>        <!-- 텍스트/칩 선택용 진한 스카이(흰 바탕 5.7:1) -->
+
+    <!-- 상태 -->
+    <color name="ok">#17795A</color>             <!-- 성공/연결됨 텍스트(민트 진한 톤) -->
+    <color name="mint">#34B38A</color>           <!-- 소프트 민트 장식 -->
+    <color name="mint_bg">#E7F7F1</color>        <!-- 소프트 민트 배경 -->
+    <color name="warn">#8A6116</color>           <!-- 허니 브라운 텍스트 -->
+    <color name="lemon">#FFF4D6</color>          <!-- 연한 레몬 크림 배너 배경 -->
+    <color name="lemon_border">#F5DDA8</color>   <!-- 레몬 배너 테두리 -->
+    <color name="danger">#C43D52</color>         <!-- 소프트 로즈(진한 텍스트) -->
+    <color name="rose">#E8687A</color>           <!-- 소프트 로즈 장식 -->
+    <color name="rose_bg">#FDECEF</color>        <!-- 소프트 로즈 배경 -->
+
+    <!-- 선택 탭/칩 -->
+    <color name="tab_on">#FFE8DE</color>
+
+    <!-- 지도(지하철 노선도) 팔레트 -->
+    <color name="map_bg">#FFF7EE</color>         <!-- 포근한 크림 베이지 -->
+    <color name="map_dot">#F3E6D8</color>        <!-- 아주 옅은 도트 -->
+    <color name="map_inactive_line">#E5DCD2</color> <!-- 비활성 노선 -->
+
     <color name="transparent">#00000000</color>
-    <color name="chip">#1E2B4A</color>
 </resources>

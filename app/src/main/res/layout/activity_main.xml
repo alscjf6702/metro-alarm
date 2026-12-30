@@ -46,7 +46,7 @@
             style="@style/BtnSecondary"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:minWidth="72dp"
+            android:minWidth="76dp"
             android:text="⚙ 설정" />
     </LinearLayout>
 
@@ -56,13 +56,13 @@
         android:id="@+id/tabBar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
+        android:layout_marginTop="10dp"
         android:orientation="horizontal">
 
         <TextView
             android:id="@+id/tabSubway"
             android:layout_width="0dp"
-            android:layout_height="40dp"
+            android:layout_height="44dp"
             android:layout_weight="1"
             android:background="@drawable/bg_tab_on"
             android:ellipsize="end"
@@ -77,8 +77,8 @@
         <TextView
             android:id="@+id/tabBus"
             android:layout_width="0dp"
-            android:layout_height="40dp"
-            android:layout_marginLeft="4dp"
+            android:layout_height="44dp"
+            android:layout_marginLeft="6dp"
             android:layout_weight="1"
             android:background="@drawable/bg_tab_off"
             android:ellipsize="end"
@@ -93,8 +93,8 @@
         <TextView
             android:id="@+id/tabPlan"
             android:layout_width="0dp"
-            android:layout_height="40dp"
-            android:layout_marginLeft="4dp"
+            android:layout_height="44dp"
+            android:layout_marginLeft="6dp"
             android:layout_weight="1"
             android:background="@drawable/bg_tab_off"
             android:ellipsize="end"
@@ -109,8 +109,8 @@
         <TextView
             android:id="@+id/tabTrain"
             android:layout_width="0dp"
-            android:layout_height="40dp"
-            android:layout_marginLeft="4dp"
+            android:layout_height="44dp"
+            android:layout_marginLeft="6dp"
             android:layout_weight="1"
             android:background="@drawable/bg_tab_off"
             android:ellipsize="end"
@@ -127,7 +127,7 @@
         android:id="@+id/tabContent"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_marginTop="6dp"
+        android:layout_marginTop="8dp"
         android:layout_weight="1">
 
         <include layout="@layout/view_subway_tab" />

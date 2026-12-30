@@ -32,15 +32,15 @@ public final class EdgeToEdge {
     private EdgeToEdge() {
     }
 
-    /** edge-to-edge 배치 + 다크 배경에 맞는 흰색 상태바/내비게이션 아이콘 명시. */
+    /** edge-to-edge 배치 + v2.6 크림 라이트 배경에 맞는 어두운 상태바/내비게이션 아이콘 명시. */
     public static void setUp(Activity activity) {
         if (activity == null || activity.getWindow() == null) return;
         WindowCompat.setDecorFitsSystemWindows(activity.getWindow(), false);
         WindowInsetsControllerCompat c = WindowCompat.getInsetsController(
                 activity.getWindow(), activity.getWindow().getDecorView());
         if (c != null) {
-            c.setAppearanceLightStatusBars(false);    // 다크 배경 → 밝은(흰색) 상태바 아이콘
-            c.setAppearanceLightNavigationBars(false); // 다크 배경 → 밝은(흰색) 내비게이션 아이콘
+            c.setAppearanceLightStatusBars(true);     // v2.6: 크림 라이트 배경 → 어두운 상태바 아이콘
+            c.setAppearanceLightNavigationBars(true); // v2.6: 크림 라이트 배경 → 어두운 내비게이션 아이콘
         }
     }
 

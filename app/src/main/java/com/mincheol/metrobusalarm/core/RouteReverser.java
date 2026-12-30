@@ -211,7 +211,7 @@ public final class RouteReverser {
         rev.type = src.type;
         rev.lineId = src.lineId == null ? "" : src.lineId;
         rev.lineName = src.lineName == null ? "" : src.lineName;
-        rev.lineColor = src.lineColor == null ? "#3D7BFF" : src.lineColor;
+        rev.lineColor = src.lineColor == null ? "#5B8DEF" : src.lineColor;
         rev.routeName = src.routeName == null ? "" : src.routeName;
         rev.routeId = src.routeId == null ? "" : src.routeId;
         rev.routeSource = src.routeSource == null ? "" : src.routeSource;

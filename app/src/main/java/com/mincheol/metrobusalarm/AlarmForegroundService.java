@@ -315,7 +315,7 @@ public class AlarmForegroundService extends Service {
                 .setShowWhen(false)
                 .setCategory(NotificationCompat.CATEGORY_NAVIGATION)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-                .setColor(0xFF3D7BFF)
+                .setColor(0xFF5B8DEF)
                 .setContentIntent(contentPendingIntent())
                 .addAction(R.drawable.ic_stat_alarm, getString(R.string.action_dismiss), servicePendingIntent(ACTION_DISMISS, 11))
                 .addAction(R.drawable.ic_stat_alarm, getString(R.string.action_next_leg), servicePendingIntent(ACTION_NEXT_LEG, 12))
@@ -334,7 +334,7 @@ public class AlarmForegroundService extends Service {
                 .setOngoing(true)
                 .setCategory(NotificationCompat.CATEGORY_ALARM)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-                .setColor(0xFFFFB020)
+                .setColor(0xFFFF7F66)
                 .setContentIntent(contentPendingIntent())
                 .addAction(R.drawable.ic_stat_alarm, getString(R.string.action_dismiss), servicePendingIntent(ACTION_DISMISS, 21));
         if (hasNextLeg) {

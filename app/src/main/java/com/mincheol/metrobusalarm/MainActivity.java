@@ -323,10 +323,10 @@ public class MainActivity extends AppCompatActivity {
             int badgeColor;
             if (AlarmState.alarming) {
                 badge = "🔔 알림 발생!";
-                badgeColor = color(R.color.warn);
+                badgeColor = color(R.color.danger);
             } else {
                 badge = "● 감시 중";
-                badgeColor = color(R.color.accent2);
+                badgeColor = color(R.color.ok);
             }
             // v2.3: 상태 본문 / ⏱ ETA / 📍 위치 반영을 각각 정확히 1번만 표시 (v2.2 중복 제거)
             String statusBody = StatusFormatter.bannerStatus(AlarmState.status);
@@ -557,7 +557,7 @@ public class MainActivity extends AppCompatActivity {
             @Override
             public View getView(int position, View convertView, @NonNull ViewGroup parent) {
                 TextView tv = (TextView) super.getView(position, convertView, parent);
-                tv.setTextColor(0xFFF2F6FF);
+                tv.setTextColor(color(R.color.text_primary));
                 tv.setTextSize(15f);
                 tv.setPadding(dp(6), dp(12), dp(6), dp(12));
                 return tv;
@@ -568,8 +568,8 @@ public class MainActivity extends AppCompatActivity {
     private void styleEditText(EditText et, String hint) {
         et.setBackgroundResource(R.drawable.bg_input);
         et.setHint(hint);
-        et.setTextColor(0xFFF2F6FF);
-        et.setHintTextColor(0xFF6B7A99);
+        et.setTextColor(color(R.color.text_primary));
+        et.setHintTextColor(color(R.color.hint));
         et.setTextSize(15f);
         et.setPadding(dp(14), dp(12), dp(14), dp(12));
     }
@@ -690,7 +690,7 @@ public class MainActivity extends AppCompatActivity {
     private View colorBar(String hex) {
         View bar = new View(this);
         GradientDrawable g = new GradientDrawable();
-        g.setColor(parseColor(hex, 0xFF3D7BFF));
+        g.setColor(parseColor(hex, 0xFF5B8DEF));
         g.setCornerRadius(dp(4));
         bar.setBackground(g);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(6), ViewGroup.LayoutParams.MATCH_PARENT);
@@ -937,11 +937,11 @@ public class MainActivity extends AppCompatActivity {
                 int pad = Math.round(12 * ctx.getResources().getDisplayMetrics().density);
                 box.setPadding(pad / 2, pad, pad / 2, pad);
                 t1 = new TextView(ctx);
-                t1.setTextColor(0xFFF2F6FF);
+                t1.setTextColor(ContextCompat.getColor(ctx, R.color.text_primary));
                 t1.setTextSize(15f);
                 t1.setTypeface(null, android.graphics.Typeface.BOLD);
                 t2 = new TextView(ctx);
-                t2.setTextColor(0xFF9AA8C7);
+                t2.setTextColor(ContextCompat.getColor(ctx, R.color.text_secondary));
                 t2.setTextSize(12f);
                 box.addView(t1);
                 box.addView(t2);
@@ -2088,7 +2088,7 @@ public class MainActivity extends AppCompatActivity {
 
             LinearLayout btns = new LinearLayout(this);
             btns.setOrientation(LinearLayout.HORIZONTAL);
-            MaterialButton start = makeSmallButton("▶ 알림 시작", color(R.color.accent), Color.WHITE, 0);
+            MaterialButton start = makeSmallButton("▶ 알림 시작", color(R.color.accent_dark), Color.WHITE, 0);
             LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
             start.setLayoutParams(blp);
             start.setOnClickListener(new View.OnClickListener() {
@@ -2137,7 +2137,7 @@ public class MainActivity extends AppCompatActivity {
         b.setTag(tag);
         b.setContentDescription(desc);
         b.setBackgroundResource(R.drawable.bg_chip);
-        b.setTextColor(color(enabled ? R.color.text_primary : R.color.stroke));
+        b.setTextColor(color(enabled ? R.color.text_primary : R.color.hint));
         b.setAlpha(enabled ? 1f : 0.35f);
         b.setMinWidth(dp(38));
         b.setMinHeight(dp(32));
@@ -2205,6 +2205,26 @@ public class MainActivity extends AppCompatActivity {
         }).start();
     }
 
+    /** v2.6: 노선 배지를 파스텔 칩(연한 노선색 배경 + 진한 노선색 글씨 + 부드러운 테두리)으로 꾸민다. */
+    private void stylePastelLineBadge(TextView badge, int lineColor) {
+        int bg = blend(lineColor, 0xFFFFFFFF, 0.90f);
+        int border = blend(lineColor, 0xFFFFFFFF, 0.58f);
+        int ink = blend(lineColor, 0xFF3B312B, 0.66f);
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(bg);
+        g.setCornerRadius(dp(999));
+        g.setStroke(dp(1), border);
+        badge.setBackground(g);
+        badge.setTextColor(ink);
+    }
+
+    private static int blend(int c, int toward, float t) {
+        int r = (int) (Color.red(c) * (1f - t) + Color.red(toward) * t);
+        int g = (int) (Color.green(c) * (1f - t) + Color.green(toward) * t);
+        int b = (int) (Color.blue(c) * (1f - t) + Color.blue(toward) * t);
+        return Color.rgb(Math.min(255, r), Math.min(255, g), Math.min(255, b));
+    }
+
     private void renderArrivalRows(String stationName, List<SeoulSubwayApi.Arrival> arr, String err) {
         subwayArrivalRows.removeAllViews();
         if (arr == null || arr.isEmpty()) {
@@ -2229,14 +2249,10 @@ public class MainActivity extends AppCompatActivity {
             }
             TextView badge = new TextView(this);
             badge.setText(li == null ? "지하철" : li.name);
-            badge.setTextColor(0xFFFFFFFF);
             badge.setTextSize(11f);
             badge.setTypeface(null, android.graphics.Typeface.BOLD);
-            GradientDrawable bg = new GradientDrawable();
-            bg.setColor(parseColor(li == null ? "#3D7BFF" : li.color, 0xFF3D7BFF));
-            bg.setCornerRadius(dp(6));
-            badge.setBackground(bg);
-            badge.setPadding(dp(7), dp(2), dp(7), dp(2));
+            stylePastelLineBadge(badge, parseColor(li == null ? "#5B8DEF" : li.color, 0xFF5B8DEF));
+            badge.setPadding(dp(9), dp(3), dp(9), dp(3));
             row.addView(badge);
 
             LinearLayout texts = new LinearLayout(this);

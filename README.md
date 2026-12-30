@@ -1,11 +1,11 @@
-# 타고내림 알림 (Metro & Bus Alarm) v2.5
+# 타고내림 알림 (Metro & Bus Alarm) v2.6
 
 수도권 **지하철 + 버스 + 통합 환승** 이어폰 하차 알림 앱 (Android, Java 네이티브).
 화면이 꺼져 있거나 유튜브·음악을 이어폰으로 듣는 중에도 Foreground Service가 위치를 감시하고,
 환승역/도착역(정류장) **1·2·3역(정류장) 전**에 AudioFocus ducking + 한국어 TTS + 알림음 + 짧은 진동으로 알려 줍니다.
 
-- 패키지: `com.mincheol.metrobusalarm` · versionName `2.5` (versionCode 25) · minSdk 24 / targetSdk 36
-- APK: `downloads/metro-alarm/MetroBusAlarm-v2.5.apk` (GitHub Actions artifact 이름 `metro-bus-alarm-debug-apk`)
+- 패키지: `com.mincheol.metrobusalarm` · versionName `2.6` (versionCode 26) · minSdk 24 / targetSdk 36
+- APK: `downloads/metro-alarm/MetroBusAlarm-v2.6.apk` (GitHub Actions artifact 이름 `metro-bus-alarm-debug-apk`)
 - 저장소: https://github.com/alscjf6702/metro-alarm
 
 ## 주요 기능
@@ -20,7 +20,7 @@
   - 키가 없거나 지하/네트워크 오류 시 **GPS + 역 좌표 지오펜스(250/400/600m)**만으로 동작
 
 ### 🚆 내 열차 (v2.3)
-- **인터랙티브 수도권 전체 노선도** (`MetroMapView`, 커스텀 Canvas): 25개 노선 · 656역 좌표를 다크 테마로 표시
+- **인터랙티브 수도권 전체 노선도** (`MetroMapView`, 커스텀 Canvas): 25개 노선 · 656역 좌표를 따뜻한 크림 파스텔 테마로 표시 (v2.6)
   - v2.3: 지도가 화면의 60~70% 이상(최소 **420dp**, 그보다 짧은 화면에서는 스크롤)을 차지하도록 내 열차 탭을 전면 압축
     - 내 열차 탭에서는 상단 감시 배너가 **컴팩트 1줄 상태 바**(감시 상태 · `군포역 도착 중 · 도착역까지 약 12분 (6정거장)` · 미니 `끄기`/`종료`)로 바뀌고, 제목 영역도 축소
     - `내 열차 · 실시간 남은 시간` 카드는 **2줄 요약 카드**(`📡 현재 위치` / `⏱ 환승·도착까지 남은 시간`)로 압축
@@ -91,9 +91,16 @@ SEOUL_SUBWAY_API_KEY="$SEOUL_SUBWAY_API_KEY" PUBLIC_DATA_BUS_API_KEY="$PUBLIC_DA
   gradle testDebugUnitTest assembleDebug --no-daemon
 ```
 - `BuildConfig.DEFAULT_SEOUL_SUBWAY_API_KEY` / `DEFAULT_PUBLIC_DATA_BUS_API_KEY` 에 주입되고, 값이 있으면 `HAS_SEOUL_SUBWAY_KEY` / `HAS_PUBLIC_DATA_BUS_KEY` 불리언도 true가 된다. 환경변수가 없으면 빈 문자열 → GitHub CI 빌드에는 키가 포함되지 않는다.
-- 단위테스트 **140개** (v2.4까지 100 + v2.5 40: `ReverseRouteTest` 13 · `SeoulBusErrorTest` 11 · `TimetableParserTest` 8 · `RegressionV25Test` 8 — 역방향/즐겨찾기 순서/서울 버스 오류·Accept/시간표 파서/레이아웃 회귀, `LayoutIdConsistencyTest` 포함)
+- 단위테스트 **150개** (v2.5까지 140 + v2.6 10: `RegressionV26Test` — 라이트 파스텔 테마·라이트 상태바·둥근 모서리·노선도 팔레트·버스 지도 타일/핀·버전(2.6·26), `LayoutIdConsistencyTest` 포함)
 - GitHub Actions 워크플로: `ci/build-apk.yml` → 저장소의 `.github/workflows/build-apk.yml`로 복사하면 푸시 시 자동으로 유닛테스트 + APK 빌드 + artifact 업로드(`metro-bus-alarm-debug-apk`).
   (현재 GitHub App 토큰에 `workflows` 권한이 없어 `.github/workflows` 경로는 API로 커밋할 수 없어 `ci/`에 보관함)
+
+## v2.6 변경 사항 (따뜻한 파스텔 UI · 심플 지도)
+- **따뜻한 크림 라이트 테마**: 배경 `#FFF9F2` · 카드 `#FFFFFF`(+`#F1E5D8` 연한 테두리, 22dp 둥근 모서리, 은은한 elevation) · 보조 표면/칩 피치 밀크 `#FFF1E6` · 포인트 코랄 피치 `#FF7F66`(버튼 배경은 흰 글자 대비 4.7:1을 지키는 진한 코랄 `#C44C35`) · 스카이 블루 `#5B8DEF`(글씨 `#2A63C7`) · 본문 코코아 `#3B312B` · 보조 `#7E6E64` · 상태 민트/로즈/레몬. 탭·칩은 999dp pill, 입력창 16dp, 다이얼로그 24dp 시트.
+- **라이트 상태바/내비게이션바**: `EdgeToEdge`가 `setAppearanceLightStatusBars(true)`/`setAppearanceLightNavigationBars(true)`로 크림 배경에 맞는 어두운 아이콘을 사용(테마에도 `windowLightStatusBar`/`windowLightNavigationBar` true). 기존 앱 리소스 ID 태그 방식 유지.
+- **지하철 노선도 리뉴얼**: 포근한 크림 베이지 `#FFF7EE` + 아주 옅은 도트 배경, 비활성 노선은 `#E5DCD2`로 연하고 얇게, 내 경로 구간만 흰 테두리 + 굵은 파스텔 노선으로 선명하게. 역은 흰 속 + 노선색 둥근 링, 출발·환승·도착역은 흰색/코랄 파스텔 뱃지, 역명은 코코아 글씨 + 흰색 halo(겹치면 생략). `내 열차`는 숨 쉬는 코랄 링 + 흰 원형 미니 열차 뱃지 + 코랄 테두리 칩.
+- **버스 정류장 지도 리뉴얼**: OpenStreetMap 타일에 따뜻한 파스텔 CSS 필터, 크림 아이보리 바탕 + 연한 베이지 길선 오프라인 지도, 귀여운 물방울 핀(선택 코랄 `#FF7F66`, 주변 스카이/민트/허니/로즈), 흰색 둥근 라벨 칩, 순백 둥근 `＋/－/◎` 버튼. 타일 도착 즉시 다시 그려 오프라인 바탕이 남지 않음. `StationInfoDialog`는 순백 24dp 시트 + 파스텔 노선/방향 칩.
+- `versionName "2.6"` · `versionCode 26`.
 
 ## v2.5 변경 사항 (역방향·순서·잘림·서울버스·역 정보/시간표·정류장 도착정보)
 - **내 경로 상단 잘림 수정**: `view_plan_tab` 목록 상단 패딩을 주고, `내 경로` 탭 진입·구간 추가/삭제·역방향·비우기 때마다 `planPanel` 스크롤을 맨 위로 고정(`scrollPlanToTop`)해 카드가 중간에서 잘려 보이지 않는다.

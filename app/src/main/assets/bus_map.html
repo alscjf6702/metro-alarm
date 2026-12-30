@@ -5,25 +5,29 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>버스 정류장 지도</title>
 <style>
-  html, body { margin: 0; padding: 0; height: 100%; width: 100%; overflow: hidden; background: #070B16; }
-  #wrap { position: relative; width: 100%; height: 100%; overflow: hidden; touch-action: none; background: #070B16; }
-  #tiles { position: absolute; left: 0; top: 0; right: 0; bottom: 0; overflow: hidden; }
-  #tiles img { position: absolute; left: 0; top: 0; width: 256px; height: 256px; user-select: none; pointer-events: none; opacity: 0.94; }
+  html, body { margin: 0; padding: 0; height: 100%; width: 100%; overflow: hidden; background: #FFF9F2; }
+  #wrap { position: relative; width: 100%; height: 100%; overflow: hidden; touch-action: none; background: #FFF9F2; }
+  /* v2.6: 밝고 따뜻한 파스텔 지도 — CartoDB light 타일에 부드러운 따뜻한 톤 필터 */
+  #tiles { position: absolute; left: 0; top: 0; right: 0; bottom: 0; overflow: hidden;
+           filter: saturate(0.55) brightness(1.05) contrast(0.92) sepia(0.10); background: #FFF7EE; }
+  #tiles img { position: absolute; left: 0; top: 0; width: 256px; height: 256px; user-select: none; pointer-events: none; opacity: 0.98; }
   #cv { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: block; }
-  #badge { position: absolute; left: 10px; top: 10px; max-width: 70%; background: rgba(10,15,30,0.82); color: #9AA8C7;
-           font: 11px/1.35 -apple-system, "Noto Sans KR", sans-serif; padding: 5px 9px; border-radius: 9px; border: 1px solid #26314F; }
-  #zoomBtns { position: absolute; right: 12px; bottom: 18px; display: flex; flex-direction: column; gap: 8px; }
-  .zbtn { width: 46px; height: 46px; border-radius: 14px; background: rgba(18,26,46,0.92); color: #F2F6FF; border: 1px solid #3D7BFF;
-          font: bold 22px/1 sans-serif; display: flex; align-items: center; justify-content: center; user-select: none; -webkit-tap-highlight-color: transparent; }
-  .zbtn:active { background: #22355F; }
-  #meBtn { font-size: 19px; color: #00C2A8; border-color: #00C2A8; }
+  #badge { position: absolute; left: 12px; top: 12px; max-width: 72%; background: rgba(255,249,242,0.92); color: #7E6E64;
+           font: 11px/1.35 -apple-system, "Noto Sans KR", sans-serif; padding: 6px 11px; border-radius: 999px;
+           border: 1px solid #F1E5D8; box-shadow: 0 2px 6px rgba(59,49,43,0.10); }
+  #zoomBtns { position: absolute; right: 14px; bottom: 22px; display: flex; flex-direction: column; gap: 10px; }
+  .zbtn { width: 48px; height: 48px; border-radius: 18px; background: #FFFFFF; color: #3B312B; border: 1px solid #F1E5D8;
+          font: bold 22px/1 sans-serif; display: flex; align-items: center; justify-content: center; user-select: none;
+          -webkit-tap-highlight-color: transparent; box-shadow: 0 3px 8px rgba(59,49,43,0.14); }
+  .zbtn:active { background: #FFE8DE; }
+  #meBtn { font-size: 20px; color: #2A63C7; border-color: #CDE0FF; background: #EDF4FF; }
 </style>
 </head>
 <body>
 <div id="wrap">
   <div id="tiles"></div>
   <canvas id="cv"></canvas>
-  <div id="badge">지도 불러오는 중…</div>
+  <div id="badge">지도를 불러오는 중…</div>
   <div id="zoomBtns">
     <div class="zbtn" id="zoomIn">＋</div>
     <div class="zbtn" id="zoomOut">−</div>
@@ -32,6 +36,8 @@
 </div>
 <script>
 (function () {
+  // v2.6: OpenStreetMap 타일 위에 부드러운 따뜻한 파스텔 CSS 필터를 입혀 밝고 편안한 지도로 표시
+  // (CartoDB light_all 은 API 키가 없으면 워터마크 타일이 내려와 사용하지 않는다)
   var TILE_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
   var wrap = document.getElementById('wrap');
   var tilesEl = document.getElementById('tiles');
@@ -83,21 +89,14 @@
     return [sx, sy];
   }
 
-  // ---------- OSM 타일 ----------
-  function clearTiles() {
-    tilesEl.innerHTML = '';
-    tileImgs = {};
-    tileOk = 0; tileFail = 0;
-    tileZoom = -1;
-  }
-
+  // ---------- 밝은 파스텔 지도 타일 (CartoDB Positron → OSM 폴백) ----------
   function updateBadge() {
     if (tileOk > 0) {
-      badge.textContent = '© OpenStreetMap · 정류장 핀을 탭하세요';
+      badge.textContent = '© OpenStreetMap · 핀을 탭하세요';
     } else if (tileFail >= 2) {
-      badge.textContent = '지도 타일을 불러올 수 없어 오프라인 핀 지도로 표시 중 · 핀 탭 가능';
+      badge.textContent = '오프라인 핀 지도로 표시 중 · 핀을 탭하세요';
     } else {
-      badge.textContent = '지도 타일 불러오는 중…';
+      badge.textContent = '지도를 불러오는 중…';
     }
   }
 
@@ -125,10 +124,16 @@
           img = document.createElement('img');
           img.draggable = false;
           img.dataset.key = key;
-          (function (im, k) {
-            im.onload = function () { tileOk++; if (tileOk === 1) updateBadge(); };
-            im.onerror = function () { tileFail++; im.style.display = 'none'; updateBadge(); };
-          })(img, key);
+          (function (im, k, x, y) {
+            im.onload = function () {
+              tileOk++;
+              if (tileOk === 1) updateBadge();
+              schedule(); // 타일이 도착하면 오프라인 바탕을 지우고 바로 다시 그린다
+            };
+            im.onerror = function () {
+              tileFail++; im.style.display = 'none'; updateBadge(); schedule();
+            };
+          })(img, key, wx, ty);
           img.src = TILE_URL.replace('{z}', zoom).replace('{x}', wx).replace('{y}', ty);
           tilesEl.appendChild(img);
           tileImgs[key] = img;
@@ -145,42 +150,101 @@
     }
   }
 
-  // ---------- 캔버스(핀/라벨/내 위치/오프라인 격자) ----------
-  var PIN_COLORS = { GBIS: '#3D7BFF', SEOUL: '#00C2A8', SEED: '#FFB020', MANUAL: '#FF5A6E' };
+  // ---------- 캔버스(파스텔 핀/라벨/내 위치/오프라인 지도) ----------
+  var PIN_COLORS = { GBIS: '#5B8DEF', SEOUL: '#34B38A', SEED: '#F0A63A', MANUAL: '#E8687A' };
+  var PIN_SELECTED = '#FF7F66';
+  var INK = '#3B312B';
+
+  function drawOfflineBackground() {
+    // 크림 아이보리 바탕 + 연한 베이지 길선 (다크 격자 대신 포근한 오프라인 지도)
+    ctx.fillStyle = '#FFF7EE';
+    ctx.fillRect(0, 0, W, H);
+    var spacing = Math.max(72, Math.min(128, Math.pow(2, zoom - 12) * 24));
+    var offX = ((lngToX(centerLng, zoom) - W / 2) % spacing + spacing) % spacing;
+    var offY = ((latToY(centerLat, zoom) - H / 2) % spacing + spacing) % spacing;
+    // 굵은 길선
+    ctx.strokeStyle = tileFail >= 2 ? '#F1E0CC' : '#F6ECDF';
+    ctx.lineWidth = 5;
+    ctx.lineCap = 'round';
+    for (var gx = -offX; gx < W + spacing; gx += spacing) {
+      ctx.beginPath(); ctx.moveTo(gx, -10); ctx.lineTo(gx, H + 10); ctx.stroke();
+    }
+    for (var gy = -offY; gy < H + spacing; gy += spacing) {
+      ctx.beginPath(); ctx.moveTo(-10, gy); ctx.lineTo(W + 10, gy); ctx.stroke();
+    }
+    // 가는 골목선
+    ctx.strokeStyle = tileFail >= 2 ? '#F7EBDD' : '#FAF2E8';
+    ctx.lineWidth = 2;
+    for (var gx2 = -offX + spacing / 2; gx2 < W + spacing; gx2 += spacing) {
+      ctx.beginPath(); ctx.moveTo(gx2, -10); ctx.lineTo(gx2, H + 10); ctx.stroke();
+    }
+    for (var gy2 = -offY + spacing / 2; gy2 < H + spacing; gy2 += spacing) {
+      ctx.beginPath(); ctx.moveTo(-10, gy2); ctx.lineTo(W + 10, gy2); ctx.stroke();
+    }
+    // 은은한 대각선 큰길 하나
+    ctx.strokeStyle = tileFail >= 2 ? '#F3E4D2' : '#F8EFE3';
+    ctx.lineWidth = 9;
+    ctx.beginPath();
+    ctx.moveTo(-40, H * 0.78);
+    ctx.quadraticCurveTo(W * 0.42, H * 0.42, W + 40, H * 0.18);
+    ctx.stroke();
+  }
+
+  function drawPulseHalo(x, y, r, color, alpha) {
+    ctx.beginPath();
+    ctx.fillStyle = color;
+    ctx.globalAlpha = alpha;
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+
+  /** 귀엽고 둥근 물방울 핀: (x,y)가 바닥 끝, 머리 중심은 위쪽 */
+  function drawPin(x, y, r, color, isSel) {
+    var cy = y - r * 1.35;
+    if (isSel) drawPulseHalo(x, cy, r * 2.5, PIN_SELECTED, 0.20);
+    // 바닥 그림자
+    ctx.beginPath();
+    ctx.fillStyle = 'rgba(59,49,43,0.12)';
+    ctx.ellipse(x, y + 1.5, r * 0.75, r * 0.28, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // 물방울 몸통
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.bezierCurveTo(x - r * 1.18, y - r * 0.95, x - r * 1.05, y - r * 2.15, x, y - r * 2.15);
+    ctx.bezierCurveTo(x + r * 1.05, y - r * 2.15, x + r * 1.18, y - r * 0.95, x, y);
+    ctx.closePath();
+    ctx.fillStyle = color;
+    ctx.fill();
+    ctx.lineWidth = isSel ? 2.6 : 2.0;
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.stroke();
+    // 가운데 흰 점
+    ctx.beginPath();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.arc(x, cy, r * 0.40, 0, Math.PI * 2);
+    ctx.fill();
+  }
 
   function draw() {
     layoutTiles();
     ctx.clearRect(0, 0, W, H);
 
-    // 오프라인/타일 차단 대비: 격자 배경은 항상 은은하게 그리고, 타일이 없으면 뚜렷하게 보여준다.
     if (tileOk === 0) {
-      ctx.fillStyle = '#070B16';
-      ctx.fillRect(0, 0, W, H);
-      ctx.strokeStyle = tileFail >= 2 ? '#1A2748' : '#0E1730';
-      ctx.lineWidth = 1;
-      var offX = ((lngToX(centerLng, zoom) - W / 2) % 64 + 64) % 64;
-      var offY = ((latToY(centerLat, zoom) - H / 2) % 64 + 64) % 64;
-      for (var gx = -offX; gx < W; gx += 64) {
-        ctx.beginPath(); ctx.moveTo(gx + 0.5, 0); ctx.lineTo(gx + 0.5, H); ctx.stroke();
-      }
-      for (var gy = -offY; gy < H; gy += 64) {
-        ctx.beginPath(); ctx.moveTo(0, gy + 0.5); ctx.lineTo(W, gy + 0.5); ctx.stroke();
-      }
+      drawOfflineBackground();
     }
 
-    // 내 위치
+    // 내 위치 (소프트 스카이 블루)
     if (myLat !== null && myLng !== null) {
       var mp = screenOf(myLat, myLng, zoom);
       if (mp[0] > -30 && mp[0] < W + 30 && mp[1] > -30 && mp[1] < H + 30) {
-        ctx.beginPath();
-        ctx.fillStyle = 'rgba(61,123,255,0.22)';
-        ctx.arc(mp[0], mp[1], 16, 0, Math.PI * 2); ctx.fill();
+        drawPulseHalo(mp[0], mp[1], 19, '#5B8DEF', 0.20);
         ctx.beginPath();
         ctx.fillStyle = '#FFFFFF';
-        ctx.arc(mp[0], mp[1], 7, 0, Math.PI * 2); ctx.fill();
+        ctx.arc(mp[0], mp[1], 8, 0, Math.PI * 2); ctx.fill();
         ctx.beginPath();
-        ctx.fillStyle = '#3D7BFF';
-        ctx.arc(mp[0], mp[1], 5, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#5B8DEF';
+        ctx.arc(mp[0], mp[1], 5.2, 0, Math.PI * 2); ctx.fill();
       }
     }
 
@@ -194,29 +258,22 @@
     }
     onScreen.sort(function (a, b) { return (a.i === selected ? 1 : 0) - (b.i === selected ? 1 : 0); });
     var placed = [];
-    var showAllLabels = zoom >= 15 && onScreen.length <= 28;
+    var showAllLabels = zoom >= 15 && onScreen.length <= 26;
     for (var n = 0; n < onScreen.length; n++) {
       var o = onScreen[n];
       var isSel = o.i === selected;
-      var col = PIN_COLORS[o.s.src] || PIN_COLORS.SEED;
-      if (isSel) {
-        ctx.beginPath(); ctx.fillStyle = 'rgba(255,176,32,0.30)';
-        ctx.arc(o.x, o.y, 17, 0, Math.PI * 2); ctx.fill();
-      }
-      ctx.beginPath(); ctx.fillStyle = '#FFFFFF';
-      ctx.arc(o.x, o.y, isSel ? 9 : 6.5, 0, Math.PI * 2); ctx.fill();
-      ctx.beginPath(); ctx.fillStyle = col;
-      ctx.arc(o.x, o.y, isSel ? 6.5 : 4.5, 0, Math.PI * 2); ctx.fill();
+      var col = isSel ? PIN_SELECTED : (PIN_COLORS[o.s.src] || PIN_COLORS.SEED);
+      drawPin(o.x, o.y, isSel ? 9.5 : 6.6, col, isSel);
 
       if (isSel || showAllLabels) {
         var label = o.s.name + (o.s.no ? ' (' + o.s.no + ')' : '');
         ctx.font = (isSel ? 'bold 12px' : '11px') + ' -apple-system, "Noto Sans KR", sans-serif';
         var tw = ctx.measureText(label).width;
-        var bx = o.x + 10, by = o.y - 24;
-        if (bx + tw + 12 > W - 4) bx = o.x - 10 - (tw + 12);
+        var bx = o.x + 12, by = o.y - (isSel ? 40 : 30) - 19;
+        if (bx + tw + 14 > W - 4) bx = o.x - 12 - (tw + 14);
         if (bx < 4) bx = 4;
-        if (by < 4) by = o.y + 10;
-        var rect = { x: bx, y: by, w: tw + 12, h: 19 };
+        if (by < 4) by = o.y + 6;
+        var rect = { x: bx, y: by, w: tw + 14, h: 21 };
         var collide = false;
         for (var q = 0; q < placed.length; q++) {
           var r = placed[q];
@@ -224,16 +281,16 @@
         }
         if (isSel || !collide) {
           placed.push(rect);
-          ctx.fillStyle = 'rgba(10,15,30,0.88)';
-          roundRect(ctx, bx, by, rect.w, rect.h, 7);
+          ctx.fillStyle = isSel ? '#FFE8DE' : 'rgba(255,255,255,0.94)';
+          roundRect(ctx, bx, by, rect.w, rect.h, 10.5);
           ctx.fill();
-          ctx.strokeStyle = isSel ? '#FFB020' : '#26314F';
-          ctx.lineWidth = 1;
-          roundRect(ctx, bx, by, rect.w, rect.h, 7);
+          ctx.strokeStyle = isSel ? PIN_SELECTED : '#F1E5D8';
+          ctx.lineWidth = isSel ? 1.6 : 1.1;
+          roundRect(ctx, bx, by, rect.w, rect.h, 10.5);
           ctx.stroke();
-          ctx.fillStyle = isSel ? '#FFE3A6' : '#EAF1FF';
+          ctx.fillStyle = isSel ? '#A8402A' : INK;
           ctx.textBaseline = 'middle';
-          ctx.fillText(label, bx + 6, by + rect.h / 2 + 0.5);
+          ctx.fillText(label, bx + 7, by + rect.h / 2 + 0.5);
         }
       }
     }
@@ -334,7 +391,8 @@
     var best = -1, bestD = 30 * 30;
     for (var i = 0; i < stops.length; i++) {
       var p = screenOf(stops[i].lat, stops[i].lng, zoom);
-      var dx = p[0] - x, dy = p[1] - y;
+      // 핀 머리(핀 바닥보다 살짝 위)와의 거리로 탭 판정
+      var dx = p[0] - x, dy = (p[1] - 9) - y;
       var d2 = dx * dx + dy * dy;
       if (d2 < bestD) { bestD = d2; best = i; }
     }

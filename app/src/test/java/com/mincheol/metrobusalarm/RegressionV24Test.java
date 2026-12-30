@@ -285,8 +285,8 @@ public class RegressionV24Test {
     }
 
     @Test
-    public void version_is25_code25() {
-        assertEquals("2.5", BuildConfig.VERSION_NAME);
-        assertEquals(25, BuildConfig.VERSION_CODE);
+    public void version_is26_code26() {
+        assertEquals("2.6", BuildConfig.VERSION_NAME);
+        assertEquals(26, BuildConfig.VERSION_CODE);
     }
 }

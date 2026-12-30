@@ -40,7 +40,7 @@ public class SubwayRepository {
     }
 
     public static class LineInfo {
-        public String id = "", name = "", color = "#3D7BFF", apiName = "", note = "";
+        public String id = "", name = "", color = "#5B8DEF", apiName = "", note = "";
         public int subwayId = 0;
         public Set<String> expressStops = new HashSet<>();
         public List<String> stations = new ArrayList<>();
@@ -133,7 +133,7 @@ public class SubwayRepository {
                 LineInfo li = new LineInfo();
                 li.id = lo.optString("id");
                 li.name = lo.optString("name");
-                li.color = lo.optString("color", "#3D7BFF");
+                li.color = lo.optString("color", "#5B8DEF");
                 li.apiName = lo.optString("apiName", li.name);
                 li.subwayId = lo.optInt("subwayId", 0);
                 li.note = lo.optString("note", "");
@@ -472,7 +472,7 @@ public class SubwayRepository {
         leg.type = RouteLeg.TYPE_SUBWAY;
         leg.lineId = lid;
         leg.lineName = li == null ? lid : li.name;
-        leg.lineColor = li == null ? "#3D7BFF" : li.color;
+        leg.lineColor = li == null ? "#5B8DEF" : li.color;
         leg.subwayId = li == null ? 0 : li.subwayId;
         leg.apiLineName = li == null ? "" : li.apiName;
         leg.fromName = station;

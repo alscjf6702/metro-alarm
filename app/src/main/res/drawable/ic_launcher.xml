@@ -4,10 +4,12 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <path android:fillColor="#0A0F1E" android:pathData="M0,0h108v108h-108z" />
-    <path android:fillColor="#3D7BFF" android:pathData="M54,10a44,44 0,1 0,0.1 0z" />
-    <path android:fillColor="#FFFFFF" android:pathData="M38,34h32a8,8 0,0 1,8 8v26a6,6 0,0 1,-6 6h-36a6,6 0,0 1,-6 -6v-26a8,8 0,0 1,8 -8z" />
-    <path android:fillColor="#0A0F1E" android:pathData="M40,42h28v12h-28z" />
-    <path android:fillColor="#FFB020" android:pathData="M42,62a4,4 0,1 0,0.1 0z M66,62a4,4 0,1 0,0.1 0z" />
-    <path android:fillColor="#FFFFFF" android:pathData="M44,78h20l6,10h-8l-3,-6h-10l-3,6h-8z" />
+    <!-- v2.6 따뜻한 파스텔 아이콘: 크림 배경 + 피치 링 + 코랄 열차 뱃지 -->
+    <path android:fillColor="#FFF9F2" android:pathData="M0,0h108v108h-108z" />
+    <path android:fillColor="#FFE8DE" android:pathData="M54,8a46,46 0,1 0,0.1 0z" />
+    <path android:fillColor="#FF7F66" android:pathData="M54,16a38,38 0,1 0,0.1 0z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M40,30h28a9,9 0,0 1,9 9v24a7,7 0,0 1,-7 7h-32a7,7 0,0 1,-7 -7v-24a9,9 0,0 1,9 -9z" />
+    <path android:fillColor="#CDE0FF" android:pathData="M40,39a4,4 0,0 1,4 -4h20a4,4 0,0 1,4 4v8a3,3 0,0 1,-3 3h-22a3,3 0,0 1,-3 -3z" />
+    <path android:fillColor="#FF7F66" android:pathData="M43,64a4,4 0,1 0,0.1 0z M65,64a4,4 0,1 0,0.1 0z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M44,70h20l6,10h-8l-3,-6h-10l-3,6h-8z" />
 </vector>

@@ -44,6 +44,18 @@ public class MetroMapView extends View {
         void onStationTap(SubwayRepository.StationInfo info);
     }
 
+    // v2.6 따뜻한 파스텔 노선도 팔레트
+    public static final int MAP_BG = 0xFFFFF7EE;             // 포근한 크림 베이지 배경
+    public static final int MAP_DOT = 0xFFF3E6D8;            // 아주 옅은 도트
+    public static final int MAP_INACTIVE_LINE = 0xFFE5DCD2;  // 비활성 노선(연하고 얇게)
+    public static final int MAP_LABEL_TEXT = 0xFF3B312B;     // 다크 코코아 글씨
+    public static final int MAP_LABEL_HALO = 0xFFFFFFFF;     // 흰색 외곽선(halo)
+    public static final int MAP_CORAL = 0xFFFF7F66;          // 내 열차/현재 역 코랄
+    public static final int MAP_CORAL_DEEP = 0xFFA8402A;     // 코랄 뱃지 글씨
+    public static final int MAP_CORAL_PASTEL = 0xFFFFE8DE;   // 코랄 파스텔 뱃지 배경
+    public static final int MAP_BUS_LEG = 0xFF34B38A;        // 버스 구간 소프트 민트
+    public static final int MAP_STATION_FILL = 0xFFFFFFFF;   // 역 동그라미 흰 속
+
     private static final double REF_LAT = 37.55;
     private static final double REF_LNG = 126.95;
     private static final double M_PER_DEG_LAT = 110540.0;
@@ -85,6 +97,7 @@ public class MetroMapView extends View {
     private final Paint pLine = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint pDot = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint pText = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint pTextHalo = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint pPulse = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint pMarker = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint pPlanHalo = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -144,14 +157,16 @@ public class MetroMapView extends View {
         pPlanHalo.setStyle(Paint.Style.STROKE);
         pPlanHalo.setStrokeCap(Paint.Cap.ROUND);
         pPlanHalo.setStrokeJoin(Paint.Join.ROUND);
-        pText.setColor(0xFFEAF1FF);
+        pText.setColor(MAP_LABEL_TEXT);
         pText.setFakeBoldText(true);
-        pText.setShadowLayer(3f, 0f, 0f, 0xCC02060F);
+        pTextHalo.setStyle(Paint.Style.STROKE);
+        pTextHalo.setStrokeJoin(Paint.Join.ROUND);
+        pTextHalo.setColor(MAP_LABEL_HALO);
         pChip.setStyle(Paint.Style.FILL);
-        pChip.setColor(0xF20A0F1E);
+        pChip.setColor(0xFFFFFFFF);
         pChipStroke.setStyle(Paint.Style.STROKE);
-        pChipStroke.setStrokeWidth(dp(1.2f));
-        pChipStroke.setColor(0xFFFFB020);
+        pChipStroke.setStrokeWidth(dp(1.4f));
+        pChipStroke.setColor(MAP_CORAL);
 
         for (SubwayRepository.StationInfo si : repo.getAllStations()) {
             if (si.lat == 0.0 && si.lng == 0.0) continue;
@@ -490,7 +505,7 @@ public class MetroMapView extends View {
         }
     }
 
-    // ==================== 그리기 ====================
+    // ==================== 그리기 (v2.6 따뜻한 파스텔 노선도) ====================
 
     @Override
     protected void onDraw(Canvas canvas) {
@@ -520,69 +535,71 @@ public class MetroMapView extends View {
         return lineFilter != null && !"MINE".equals(lineFilter) && !"ALL".equals(lineFilter);
     }
 
-    private int lineAlpha(String lineId) {
-        if (isFilterSingleLine()) {
-            return lineId.equals(lineFilter) ? 0xFF : 0x20;
-        }
-        if ("MINE".equals(lineFilter)) {
-            return mineLineIds.contains(lineId) ? 0xFF : 0x16;
-        }
-        return mineLineIds.contains(lineId) ? 0xDD : 0x70;
+    /** 색을 흰색과 섞어 부드러운 파스텔 톤으로 만든다. whiteMix=1이면 흰색. */
+    static int pastelize(int color, float whiteMix) {
+        float t = Math.max(0f, Math.min(1f, whiteMix));
+        int r = (int) (Color.red(color) * (1f - t) + 255 * t);
+        int g = (int) (Color.green(color) * (1f - t) + 255 * t);
+        int b = (int) (Color.blue(color) * (1f - t) + 255 * t);
+        return Color.rgb(Math.min(255, r), Math.min(255, g), Math.min(255, b));
+    }
+
+    /** 모든 역 점/노선의 기준 표시 여부: 단일 노선 필터면 그 노선, 내 노선이면 내 노선, 전체면 경로 유무에 따라. */
+    private boolean isMainLine(SubwayRepository.LineInfo li, boolean hasPlan) {
+        boolean mine = mineLineIds.contains(li.id);
+        if (isFilterSingleLine()) return li.id.equals(lineFilter);
+        if ("MINE".equals(lineFilter)) return mine;
+        if (hasPlan) return mine; // 경로가 있으면 내 경로 구간 노선만 선명하게
+        return true;              // 경로가 없으면 전체 노선을 파스텔 톤으로 보여준다
     }
 
     private void drawBase(Canvas c) {
-        c.drawColor(0xFF070B16);
+        c.drawColor(MAP_BG);
+        drawDotGrid(c);
         float zoomRel = fitScale > 0 ? scale / fitScale : 1f;
+        boolean hasPlan = plan != null && !plan.legs.isEmpty();
 
-        // 1) 노선 폴리라인
+        // 1) 비활성 노선 먼저 (아주 연하고 얇게), 그 위에 활성 노선(조금 더 굵고 둥근 파스텔)
         for (SubwayRepository.LineInfo li : repo.getLines().values()) {
-            int alpha = lineAlpha(li.id);
-            int color = withAlpha(parseColor(li.color, 0xFF3D7BFF), alpha);
+            if (isMainLine(li, hasPlan)) continue;
+            pLine.setColor(withAlpha(MAP_INACTIVE_LINE, 0xCC));
+            pLine.setStrokeWidth(dp(2.2f));
+            drawLineBranches(c, li);
+        }
+        for (SubwayRepository.LineInfo li : repo.getLines().values()) {
+            if (!isMainLine(li, hasPlan)) continue;
             boolean mine = mineLineIds.contains(li.id);
-            pLine.setColor(color);
-            pLine.setStrokeWidth(dp(mine ? 3.4f : 2.0f) * (isFilterSingleLine() && li.id.equals(lineFilter) ? 1.6f : 1f));
-            for (List<String> branch : li.branches) {
-                path.reset();
-                boolean started = false;
-                for (String name : branch) {
-                    float[] wp = world.get(name);
-                    if (wp == null) continue;
-                    float sx = wp[0] * scale + tx;
-                    float sy = wp[1] * scale + ty;
-                    if (!started) {
-                        path.moveTo(sx, sy);
-                        started = true;
-                    } else {
-                        path.lineTo(sx, sy);
-                    }
-                }
-                if (started) c.drawPath(path, pLine);
-            }
+            boolean single = isFilterSingleLine();
+            int base = parseColor(li.color, 0xFF5B8DEF);
+            float mix = (mine || single) ? 0.16f : 0.34f;
+            pLine.setColor(withAlpha(pastelize(base, mix), 0xFF));
+            pLine.setStrokeWidth(dp((mine || single) ? 5.2f : 3.8f));
+            drawLineBranches(c, li);
         }
 
-        // 2) 역 점 (노선 필터에 따라)
+        // 2) 역 동그라미: 흰 속 + 노선색 둥근 테두리 (귀여운 미니멀 점)
+        boolean singleFilter = isFilterSingleLine();
+        boolean mineFilter = "MINE".equals(lineFilter);
+        float stationR = zoomRel >= 2.4f ? 3.4f : 2.6f;
         for (SubwayRepository.StationInfo si : repo.getAllStations()) {
             float[] wp = world.get(si.name);
             if (wp == null) continue;
-            int alpha;
-            if (isFilterSingleLine()) {
-                if (!si.lineIds.contains(lineFilter)) continue;
-                alpha = 0xFF;
-            } else if ("MINE".equals(lineFilter)) {
-                if (!sharesMineLine(si)) continue;
-                alpha = 0xFF;
-            } else {
-                alpha = sharesMineLine(si) ? 0xFF : 0xAA;
-            }
+            boolean onMine = sharesMineLine(si);
+            if (singleFilter && !si.lineIds.contains(lineFilter)) continue;
+            if (mineFilter && !onMine) continue;
+            int alpha = (singleFilter || mineFilter || onMine || !hasPlan) ? 0xFF : 0x66;
             float sx = wp[0] * scale + tx;
             float sy = wp[1] * scale + ty;
             if (sx < -dp(10) || sy < -dp(10) || sx > getWidth() + dp(10) || sy > getHeight() + dp(10)) continue;
-            int col = 0xFFDCE6FF;
+            int col = 0xFF9FB4D8;
             SubwayRepository.LineInfo pl = repo.primaryLineOf(si.name);
-            if (pl != null) col = parseColor(pl.color, 0xFFDCE6FF);
-            pDot.setColor(withAlpha(lighten(col), alpha));
+            if (pl != null) col = parseColor(pl.color, 0xFF5B8DEF);
+            int ring = withAlpha(pastelize(col, 0.10f), alpha);
             pDot.setStyle(Paint.Style.FILL);
-            c.drawCircle(sx, sy, dp(zoomRel >= 2.4f ? 2.8f : 2.1f), pDot);
+            pDot.setColor(ring);
+            c.drawCircle(sx, sy, dp(stationR), pDot);
+            pDot.setColor(withAlpha(MAP_STATION_FILL, alpha));
+            c.drawCircle(sx, sy, dp(stationR * 0.55f), pDot);
         }
 
         // v2.3: 라벨 충돌 방지 — 내 열차 마커/칩·이미 그린 라벨과 겹치는 글자는 그리지 않는다.
@@ -592,28 +609,31 @@ public class MetroMapView extends View {
             float msx = trainWorldX * scale + tx;
             float msy = trainWorldY * scale + ty;
             trainExclude = trainChipRect(msx, msy);
-            trainExclude.union(msx - dp(13f), msy - dp(13f), msx + dp(13f), msy + dp(13f));
+            trainExclude.union(msx - dp(14f), msy - dp(14f), msx + dp(14f), msy + dp(14f));
         }
 
-        // 3) 내 경로 하이라이트 + 경로 라벨 (중요 라벨을 먼저 배치)
-        if (plan != null && !plan.legs.isEmpty()) {
+        // 3) 내 경로 하이라이트 (흰 테두리 + 파스텔 노선) + 경로 역 점/뱃지
+        if (hasPlan) {
             for (int li = 0; li < plan.legs.size(); li++) {
                 RouteLeg leg = plan.legs.get(li);
                 boolean current = curLeg < 0 || li == curLeg;
-                int baseColor = parseColor(leg.lineColor, 0xFF3D7BFF);
-                if (leg.isBus()) baseColor = 0xFF43A047;
-                // 밝은 외곽(어두운 테두리) + 선
-                pPlanHalo.setColor(0xCC070B16);
-                pPlanHalo.setStrokeWidth(dp(current ? 8.5f : 6.5f));
+                int base = parseColor(leg.lineColor, 0xFF5B8DEF);
+                if (leg.isBus()) base = MAP_BUS_LEG;
+                int legPastel = pastelize(base, current ? 0.10f : 0.28f);
+                pPlanHalo.setColor(withAlpha(0xFFFFFFFF, current ? 0xFF : 0xE0));
+                pPlanHalo.setStrokeWidth(dp(current ? 10.5f : 8.5f));
                 drawLegPath(c, leg, pPlanHalo);
-                pLine.setColor(withAlpha(lighten(baseColor), current ? 0xFF : 0xCC));
-                pLine.setStrokeWidth(dp(current ? 5.2f : 3.8f));
+                pLine.setColor(withAlpha(legPastel, current ? 0xFF : 0xF0));
+                pLine.setStrokeWidth(dp(current ? 6.0f : 4.6f));
                 drawLegPath(c, leg, pLine);
             }
-            // 경로 역 점
+            // 경로 역 점: 출발·환승·도착은 살짝 크게(흰 속+노선색 링), 현재 역은 코랄
             for (int li = 0; li < plan.legs.size(); li++) {
                 RouteLeg leg = plan.legs.get(li);
                 boolean current = li == curLeg;
+                int base = parseColor(leg.lineColor, 0xFF5B8DEF);
+                if (leg.isBus()) base = MAP_BUS_LEG;
+                int legPastel = pastelize(base, 0.06f);
                 for (int si = 0; si < leg.stops.size(); si++) {
                     StopPoint sp = leg.stops.get(si);
                     float[] wp = worldOf(sp);
@@ -622,51 +642,112 @@ public class MetroMapView extends View {
                     float sy = wp[1] * scale + ty;
                     boolean endpoint = si == 0 || si == leg.stops.size() - 1;
                     boolean isCur = current && si == curStop;
-                    pDot.setStyle(Paint.Style.FILL);
-                    pDot.setColor(isCur ? 0xFFFFB020 : (endpoint ? 0xFFFFFFFF : 0xFFDCE6FF));
-                    c.drawCircle(sx, sy, dp(isCur ? 5.2f : (endpoint ? 4.4f : 2.8f)), pDot);
-                    if (isCur || endpoint) {
-                        pDot.setStyle(Paint.Style.STROKE);
-                        pDot.setStrokeWidth(dp(1.6f));
-                        pDot.setColor(0xFF0A0F1E);
-                        c.drawCircle(sx, sy, dp(isCur ? 6.6f : 5.4f), pDot);
+                    if (isCur) {
                         pDot.setStyle(Paint.Style.FILL);
+                        pDot.setColor(0xFFFFFFFF);
+                        c.drawCircle(sx, sy, dp(7.4f), pDot);
+                        pDot.setColor(MAP_CORAL);
+                        c.drawCircle(sx, sy, dp(5.2f), pDot);
+                        pDot.setColor(0xFFFFFFFF);
+                        c.drawCircle(sx, sy, dp(1.6f), pDot);
+                    } else if (endpoint) {
+                        pDot.setStyle(Paint.Style.FILL);
+                        pDot.setColor(0xFFFFFFFF);
+                        c.drawCircle(sx, sy, dp(6.0f), pDot);
+                        pDot.setStyle(Paint.Style.STROKE);
+                        pDot.setStrokeWidth(dp(2.4f));
+                        pDot.setColor(legPastel);
+                        c.drawCircle(sx, sy, dp(4.4f), pDot);
+                        pDot.setStyle(Paint.Style.FILL);
+                        pDot.setColor(legPastel);
+                        c.drawCircle(sx, sy, dp(1.8f), pDot);
+                    } else {
+                        pDot.setStyle(Paint.Style.FILL);
+                        pDot.setColor(0xFFFFFFFF);
+                        c.drawCircle(sx, sy, dp(3.4f), pDot);
+                        pDot.setStyle(Paint.Style.STROKE);
+                        pDot.setStrokeWidth(dp(1.5f));
+                        pDot.setColor(legPastel);
+                        c.drawCircle(sx, sy, dp(2.6f), pDot);
                     }
                 }
             }
-            // 구간 출발/환승/도착역 이름 (겹치면 건너뜀)
-            pText.setFakeBoldText(true);
-            pText.setTextSize(dp(11.5f));
+            // 구간 출발·환승·도착·현재 역: 귀여운 파스텔 뱃지 (겹치면 건너뜀)
             Set<String> labeled = new HashSet<>();
             for (int li = 0; li < plan.legs.size(); li++) {
                 RouteLeg leg = plan.legs.get(li);
                 boolean current = li == curLeg;
-                drawStopLabel(c, leg, 0, 0xFFFFFFFF, labeled, current ? 12f : 10.5f, trainExclude);
-                drawStopLabel(c, leg, leg.stops.size() - 1, 0xFFFFFFFF, labeled, current ? 12f : 10.5f, trainExclude);
+                int base = parseColor(leg.lineColor, 0xFF5B8DEF);
+                if (leg.isBus()) base = MAP_BUS_LEG;
+                int legPastel = pastelize(base, 0.05f);
+                drawStopBadge(c, leg, 0, false, legPastel, labeled, 11.5f, trainExclude);
+                drawStopBadge(c, leg, leg.stops.size() - 1, false, legPastel, labeled, 11.5f, trainExclude);
                 if (current && curStop >= 0 && curStop < leg.stops.size()) {
-                    drawStopLabel(c, leg, curStop, 0xFFFFB020, labeled, 12.5f, trainExclude);
+                    drawStopBadge(c, leg, curStop, true, legPastel, labeled, 12.5f, trainExclude);
                 }
             }
         }
 
-        // 4) 확대 시 전체 역 이름 (충돌 시 건너뜀 — 내 열차 칩/경로 라벨과 겹치지 않게)
-        if (zoomRel >= 2.2f) {
-            pText.setTextSize(dp(9.5f));
-            pText.setColor(0xCCDCE6FF);
+        // 4) 확대 시 주변 역 이름: 다크 코코아 글씨 + 흰색 외곽선(halo), 겹치면 건너뜀
+        if (zoomRel >= 2.0f) {
+            pText.setTextSize(dp(10.5f));
+            pText.setColor(MAP_LABEL_TEXT);
             pText.setFakeBoldText(false);
+            pTextHalo.setStrokeWidth(dp(3.2f));
             for (SubwayRepository.StationInfo si : repo.getAllStations()) {
                 float[] wp = world.get(si.name);
                 if (wp == null) continue;
+                if (singleFilter && !si.lineIds.contains(lineFilter)) continue;
+                if (mineFilter && !sharesMineLine(si)) continue;
+                if (hasPlan && !singleFilter && !mineFilter && !sharesMineLine(si) && !routeStationNames.contains(si.name)) {
+                    // 경로 주변 밖의 먼 노선 역명은 과감히 생략 (심플하게)
+                    continue;
+                }
                 float sx = wp[0] * scale + tx;
                 float sy = wp[1] * scale + ty;
                 if (sx < -dp(40) || sy < -dp(20) || sx > getWidth() + dp(40) || sy > getHeight() + dp(20)) continue;
                 float tw = pText.measureText(si.name);
-                RectF r = new RectF(sx + dp(4), sy - dp(13), sx + dp(4) + tw + dp(2), sy + dp(2));
+                RectF r = new RectF(sx + dp(5) - dp(2), sy - dp(15) - dp(1), sx + dp(5) + tw + dp(4), sy + dp(4));
                 if (trainExclude != null && RectF.intersects(r, trainExclude)) continue;
                 if (overlapsPlaced(r)) continue;
                 placedLabels.add(r);
-                c.drawText(si.name, sx + dp(4), sy - dp(3), pText);
+                c.drawText(si.name, sx + dp(5), sy - dp(4), pTextHalo);
+                c.drawText(si.name, sx + dp(5), sy - dp(4), pText);
             }
+        }
+    }
+
+    /** 아주 옅은 도트 격자로 포근한 종이 느낌을 준다. (정적 캐시에만 그림) */
+    private void drawDotGrid(Canvas c) {
+        pDot.setStyle(Paint.Style.FILL);
+        pDot.setColor(MAP_DOT);
+        float step = dp(26f);
+        float r = dp(1.15f);
+        int w = getWidth(), h = getHeight();
+        for (float gy = step * 0.5f; gy < h; gy += step) {
+            for (float gx = step * 0.5f; gx < w; gx += step) {
+                c.drawCircle(gx, gy, r, pDot);
+            }
+        }
+    }
+
+    private void drawLineBranches(Canvas c, SubwayRepository.LineInfo li) {
+        for (List<String> branch : li.branches) {
+            path.reset();
+            boolean started = false;
+            for (String name : branch) {
+                float[] wp = world.get(name);
+                if (wp == null) continue;
+                float sx = wp[0] * scale + tx;
+                float sy = wp[1] * scale + ty;
+                if (!started) {
+                    path.moveTo(sx, sy);
+                    started = true;
+                } else {
+                    path.lineTo(sx, sy);
+                }
+            }
+            if (started) c.drawPath(path, pLine);
         }
     }
 
@@ -704,48 +785,66 @@ public class MetroMapView extends View {
         if (started) c.drawPath(path, paint);
     }
 
-    private void drawStopLabel(Canvas c, RouteLeg leg, int idx, int color, Set<String> labeled, float sizeDp, RectF trainExclude) {
+    /** 경로 역 라벨을 귀여운 파스텔 뱃지(둥근 흰 칩/코랄 칩)로 그린다. 겹치면 건너뜀. */
+    private void drawStopBadge(Canvas c, RouteLeg leg, int idx, boolean current, int legPastel,
+                               Set<String> labeled, float sizeDp, RectF trainExclude) {
         if (leg.stops == null || idx < 0 || idx >= leg.stops.size()) return;
         StopPoint sp = leg.stops.get(idx);
-        String key = sp.name + "@" + color;
+        String key = sp.name + "@" + (current ? "cur" : "end");
         if (!labeled.add(key)) return;
         float[] wp = worldOf(sp);
         if (wp == null) return;
         float sx = wp[0] * scale + tx;
         float sy = wp[1] * scale + ty;
-        pText.setColor(color);
+        String label = leg.isBus() ? sp.name : (sp.name.endsWith("역") ? sp.name : sp.name + "역");
+
         pText.setFakeBoldText(true);
         pText.setTextSize(dp(sizeDp));
-        String label = leg.isBus() ? sp.name : (sp.name.endsWith("역") ? sp.name : sp.name + "역");
         float tw = pText.measureText(label);
-        RectF r = new RectF(sx + dp(7) - dp(2), sy - dp(6) - dp(sizeDp) - dp(2), sx + dp(7) + tw + dp(2), sy - dp(6) + dp(4));
-        if (trainExclude != null && RectF.intersects(r, trainExclude)) return;
-        if (overlapsPlaced(r)) return;
-        placedLabels.add(r);
-        c.drawText(label, sx + dp(7), sy - dp(6), pText);
+        float chipW = tw + dp(16f);
+        float chipH = dp(sizeDp) + dp(9f);
+        float left = sx + dp(9f);
+        float top = sy - chipH / 2f;
+        int w = getWidth();
+        if (left + chipW > w - dp(4f)) left = sx - dp(9f) - chipW;
+        if (left < dp(4f)) left = dp(4f);
+        if (top < dp(4f)) top = dp(4f);
+        RectF box = new RectF(left, top, left + chipW, top + chipH);
+        if (trainExclude != null && RectF.intersects(box, trainExclude)) return;
+        if (overlapsPlaced(box)) return;
+        placedLabels.add(box);
+
+        float rad = chipH / 2f;
+        if (current) {
+            pChip.setColor(0xF2FFE8DE);
+            pChipStroke.setColor(MAP_CORAL);
+            pText.setColor(MAP_CORAL_DEEP);
+        } else {
+            pChip.setColor(0xF5FFFFFF);
+            pChipStroke.setColor(legPastel);
+            pText.setColor(MAP_LABEL_TEXT);
+        }
+        c.drawRoundRect(box, rad, rad, pChip);
+        pChipStroke.setStrokeWidth(dp(1.4f));
+        c.drawRoundRect(box, rad, rad, pChipStroke);
+        float baseline = box.centerY() - (pText.descent() + pText.ascent()) / 2f;
+        c.drawText(label, box.centerX() - tw / 2f, baseline, pText);
     }
 
-    private static int lighten(int color) {
-        int r = (int) Math.min(255, (Color.red(color) * 0.72 + 255 * 0.28));
-        int g = (int) Math.min(255, (Color.green(color) * 0.72 + 255 * 0.28));
-        int b = (int) Math.min(255, (Color.blue(color) * 0.72 + 255 * 0.28));
-        return Color.rgb(r, g, b);
-    }
-
-    /** 내 열차 마커 위(공간이 없으면 아래)에 그리는 둥근 어두운 배경 필의 화면 사각형. */
+    /** 내 열차 마커 위(공간이 없으면 아래)에 그리는 둥근 흰색 필의 화면 사각형. */
     private RectF trainChipRect(float sx, float sy) {
         String label = trainLabel == null || trainLabel.isEmpty() ? "내 열차" : trainLabel;
         pText.setTextSize(dp(12f));
         pText.setFakeBoldText(true);
         float tw = pText.measureText(label);
-        float chipW = tw + dp(18f);
-        float chipH = dp(21f);
+        float chipW = tw + dp(22f);
+        float chipH = dp(23f);
         float left = sx - chipW / 2f;
         int w = getWidth();
         if (left < dp(4f)) left = dp(4f);
         if (left + chipW > w - dp(4f)) left = Math.max(dp(4f), w - dp(4f) - chipW);
-        float top = sy - dp(16f) - chipH;
-        if (top < dp(4f)) top = sy + dp(15f); // 화면 위쪽에 붙으면 마커 아래에 표시
+        float top = sy - dp(18f) - chipH;
+        if (top < dp(4f)) top = sy + dp(17f); // 화면 위쪽에 붙으면 마커 아래에 표시
         return new RectF(left, top, left + chipW, top + chipH);
     }
 
@@ -753,32 +852,48 @@ public class MetroMapView extends View {
         float sx = trainWorldX * scale + tx;
         float sy = trainWorldY * scale + ty;
         long uptime = SystemClock.uptimeMillis();
-        float phase = (uptime % 1400L) / 1400f;
+        float phase = (uptime % 1600L) / 1600f;
 
-        // 펄스 링
-        float ringR = dp(9f) + phase * dp(24f);
+        // 부드럽게 숨 쉬는 파스텔 코랄 링
         pPulse.setStyle(Paint.Style.FILL);
-        pPulse.setColor(withAlpha(0xFF00C2A8, (int) ((1f - phase) * 150)));
-        canvas.drawCircle(sx, sy, ringR, pPulse);
+        pPulse.setColor(withAlpha(MAP_CORAL, (int) ((1f - phase) * 90)));
+        canvas.drawCircle(sx, sy, dp(11f) + phase * dp(24f), pPulse);
+        pPulse.setStyle(Paint.Style.STROKE);
+        pPulse.setStrokeWidth(dp(2f));
+        pPulse.setColor(withAlpha(MAP_CORAL, (int) ((1f - phase) * 190)));
+        canvas.drawCircle(sx, sy, dp(13f) + phase * dp(16f), pPulse);
 
-        // 외곽 흰 테두리 + 내 열차 본체
+        // 흰색 동그란 미니 열차 뱃지 (코랄 테두리 + 코랄 미니 열차 + 흰 창문)
         pMarker.setStyle(Paint.Style.FILL);
         pMarker.setColor(0xFFFFFFFF);
-        canvas.drawCircle(sx, sy, dp(10f), pMarker);
-        pMarker.setColor(0xFFFFB020);
-        canvas.drawCircle(sx, sy, dp(7.5f), pMarker);
-        pMarker.setColor(0xFF0A0F1E);
-        canvas.drawCircle(sx, sy, dp(2.6f), pMarker);
+        canvas.drawCircle(sx, sy, dp(12f), pMarker);
+        pMarker.setStyle(Paint.Style.STROKE);
+        pMarker.setStrokeWidth(dp(2.4f));
+        pMarker.setColor(MAP_CORAL);
+        canvas.drawCircle(sx, sy, dp(10.8f), pMarker);
+        pMarker.setStyle(Paint.Style.FILL);
+        pMarker.setColor(MAP_CORAL);
+        canvas.drawRoundRect(new RectF(sx - dp(6.2f), sy - dp(5.2f), sx + dp(6.2f), sy + dp(4.4f)),
+                dp(2.4f), dp(2.4f), pMarker);
+        pMarker.setColor(0xFFFFFFFF);
+        canvas.drawRoundRect(new RectF(sx - dp(4.2f), sy - dp(3.4f), sx - dp(0.6f), sy - dp(0.4f)),
+                dp(1f), dp(1f), pMarker);
+        canvas.drawRoundRect(new RectF(sx + dp(0.6f), sy - dp(3.4f), sx + dp(4.2f), sy - dp(0.4f)),
+                dp(1f), dp(1f), pMarker);
 
-        // 라벨: 둥근 어두운 배경 필 + 흰색 굵은 글씨, 주변 역명과 겹치지 않게 마커 위쪽으로 띄운다
+        // 라벨: 둥근 흰색/코랄 칩 + 코코아 굵은 글씨
         String label = trainLabel == null || trainLabel.isEmpty() ? "내 열차" : trainLabel;
-        pText.setColor(0xFFFFFFFF);
+        pText.setColor(MAP_LABEL_TEXT);
         pText.setFakeBoldText(true);
         pText.setTextSize(dp(12f));
         float tw = pText.measureText(label);
         RectF box = trainChipRect(sx, sy);
-        canvas.drawRoundRect(box, dp(10f), dp(10f), pChip);
-        canvas.drawRoundRect(box, dp(10f), dp(10f), pChipStroke);
+        float rad = box.height() / 2f;
+        pChip.setColor(0xFFFFFFFF);
+        pChipStroke.setColor(MAP_CORAL);
+        pChipStroke.setStrokeWidth(dp(1.6f));
+        canvas.drawRoundRect(box, rad, rad, pChip);
+        canvas.drawRoundRect(box, rad, rad, pChipStroke);
         float baseline = box.centerY() - (pText.descent() + pText.ascent()) / 2f;
         canvas.drawText(label, box.centerX() - tw / 2f, baseline, pText);
     }

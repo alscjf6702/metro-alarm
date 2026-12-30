@@ -97,10 +97,10 @@ public class SettingsActivity extends AppCompatActivity {
      * "기본 내장 키 사용 중 (앱에 내장됨)"처럼 상태만 보여 준다.
      */
     private void renderKeyStatus() {
-        seoulKeyStatus.setTextColor(0xFF9AA8C7);
+        seoulKeyStatus.setTextColor(getColor(R.color.text_secondary));
         seoulKeyStatus.setText("상태: " + ApiKeyPolicy.statusLabel(
                 prefs.getStoredSeoulKey(), BuildConfig.DEFAULT_SEOUL_SUBWAY_API_KEY));
-        dataKeyStatus.setTextColor(0xFF9AA8C7);
+        dataKeyStatus.setTextColor(getColor(R.color.text_secondary));
         dataKeyStatus.setText("상태: " + ApiKeyPolicy.statusLabel(
                 prefs.getStoredDataKey(), BuildConfig.DEFAULT_PUBLIC_DATA_BUS_API_KEY));
     }
@@ -180,7 +180,7 @@ public class SettingsActivity extends AppCompatActivity {
                 // 입력창이 비어 있으면 빌드 시 내장된 기본 키로 테스트한다
                 final String key = ApiKeyPolicy.resolveKey(
                         seoulKeyInput.getText().toString(), BuildConfig.DEFAULT_SEOUL_SUBWAY_API_KEY);
-                seoulKeyStatus.setTextColor(0xFF9AA8C7);
+                seoulKeyStatus.setTextColor(getColor(R.color.text_secondary));
                 seoulKeyStatus.setText("연결 테스트 중…");
                 testSeoul.setEnabled(false);
                 new Thread(new Runnable() {
@@ -191,7 +191,7 @@ public class SettingsActivity extends AppCompatActivity {
                             @Override
                             public void run() {
                                 seoulKeyStatus.setText(result);
-                                seoulKeyStatus.setTextColor(result.startsWith("✅") ? 0xFF42D392 : 0xFFFF5A6E);
+                                seoulKeyStatus.setTextColor(result.startsWith("✅") ? getColor(R.color.ok) : getColor(R.color.danger));
                                 testSeoul.setEnabled(true);
                             }
                         });
@@ -206,7 +206,7 @@ public class SettingsActivity extends AppCompatActivity {
                 // 입력창이 비어 있으면 빌드 시 내장된 기본 키로 테스트한다
                 final String key = ApiKeyPolicy.resolveKey(
                         dataKeyInput.getText().toString(), BuildConfig.DEFAULT_PUBLIC_DATA_BUS_API_KEY);
-                dataKeyStatus.setTextColor(0xFF9AA8C7);
+                dataKeyStatus.setTextColor(getColor(R.color.text_secondary));
                 dataKeyStatus.setText("연결 테스트 중…");
                 testData.setEnabled(false);
                 new Thread(new Runnable() {
@@ -218,7 +218,7 @@ public class SettingsActivity extends AppCompatActivity {
                             public void run() {
                                 dataKeyStatus.setText(result);
                                 boolean anyOk = result.contains("✅");
-                                dataKeyStatus.setTextColor(anyOk ? 0xFF42D392 : 0xFFFF5A6E);
+                                dataKeyStatus.setTextColor(anyOk ? getColor(R.color.ok) : getColor(R.color.danger));
                                 testData.setEnabled(true);
                             }
                         });

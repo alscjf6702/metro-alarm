@@ -122,25 +122,34 @@ public class StationInfoDialog {
             if (li == null || li.name == null || li.name.isEmpty()) continue;
             TextView badge = new TextView(host);
             badge.setText(li.name);
-            badge.setTextColor(0xFFFFFFFF);
             badge.setTextSize(11f);
             badge.setTypeface(null, Typeface.BOLD);
-            badge.setPadding(dp(7), dp(2), dp(7), dp(2));
+            badge.setPadding(dp(9), dp(3), dp(9), dp(3));
             GradientDrawable g = new GradientDrawable();
             int c;
             try {
                 c = android.graphics.Color.parseColor(li.color);
             } catch (Exception e) {
-                c = 0xFF3D7BFF;
+                c = 0xFF5B8DEF;
             }
-            g.setColor(c);
-            g.setCornerRadius(dp(6));
+            // v2.6: 파스텔 칩 — 연한 노선색 배경 + 진한 노선색 글씨 + 부드러운 테두리
+            g.setColor(blend(c, 0xFFFFFFFF, 0.90f));
+            g.setCornerRadius(dp(999));
+            g.setStroke(dp(1), blend(c, 0xFFFFFFFF, 0.58f));
             badge.setBackground(g);
+            badge.setTextColor(blend(c, 0xFF3B312B, 0.66f));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             lp.rightMargin = dp(4);
             badgesBox.addView(badge, lp);
         }
+    }
+
+    private static int blend(int c, int toward, float t) {
+        int r = (int) (android.graphics.Color.red(c) * (1f - t) + android.graphics.Color.red(toward) * t);
+        int g = (int) (android.graphics.Color.green(c) * (1f - t) + android.graphics.Color.green(toward) * t);
+        int b = (int) (android.graphics.Color.blue(c) * (1f - t) + android.graphics.Color.blue(toward) * t);
+        return android.graphics.Color.rgb(Math.min(255, r), Math.min(255, g), Math.min(255, b));
     }
 
     private void setupChips() {
@@ -279,14 +288,16 @@ public class StationInfoDialog {
             dirBadge.setText(updn);
             dirBadge.setTextSize(11f);
             dirBadge.setTypeface(null, Typeface.BOLD);
-            dirBadge.setTextColor(0xFFFFFFFF);
-            dirBadge.setPadding(dp(6), dp(2), dp(6), dp(2));
+            dirBadge.setPadding(dp(8), dp(3), dp(8), dp(3));
             GradientDrawable bg = new GradientDrawable();
             boolean up = updn.contains("상행") || updn.contains("외선");
             boolean down = updn.contains("하행") || updn.contains("내선");
-            bg.setColor(up ? 0xFF2A5FD0 : (down ? 0xFF1E8E5A : 0xFF5E6B88));
-            bg.setCornerRadius(dp(5));
+            // v2.6: 파스텔 칩(상행=소프트 스카이, 하행=소프트 민트, 기타=피치)
+            bg.setColor(color(up ? R.color.surface_blue : (down ? R.color.mint_bg : R.color.surface_soft)));
+            bg.setStroke(dp(1), color(up ? R.color.sky : (down ? R.color.mint : R.color.stroke)));
+            bg.setCornerRadius(dp(999));
             dirBadge.setBackground(bg);
+            dirBadge.setTextColor(color(up ? R.color.accent2 : (down ? R.color.ok : R.color.text_secondary)));
             row.addView(dirBadge);
 
             LinearLayout texts = new LinearLayout(host);

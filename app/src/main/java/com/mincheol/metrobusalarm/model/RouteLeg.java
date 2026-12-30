@@ -15,7 +15,7 @@ public class RouteLeg {
     public String type = TYPE_SUBWAY;
     public String lineId = "";
     public String lineName = "";
-    public String lineColor = "#3D7BFF";
+    public String lineColor = "#5B8DEF";
     public String routeName = "";   // bus route number/name
     public String routeId = "";     // GBIS routeId or Seoul busRouteId
     public String routeSource = ""; // "GBIS" | "SEOUL" | "MANUAL"
@@ -90,7 +90,7 @@ public class RouteLeg {
         l.type = o.optString("type", TYPE_SUBWAY);
         l.lineId = o.optString("lineId", "");
         l.lineName = o.optString("lineName", "");
-        l.lineColor = o.optString("lineColor", "#3D7BFF");
+        l.lineColor = o.optString("lineColor", "#5B8DEF");
         l.routeName = o.optString("routeName", "");
         l.routeId = o.optString("routeId", "");
         l.routeSource = o.optString("routeSource", "");

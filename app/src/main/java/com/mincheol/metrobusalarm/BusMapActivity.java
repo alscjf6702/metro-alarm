@@ -320,7 +320,7 @@ public class BusMapActivity extends AppCompatActivity {
         ws.setSupportZoom(false);
         ws.setUseWideViewPort(true);
         ws.setLoadWithOverviewMode(false);
-        webView.setBackgroundColor(Color.parseColor("#070B16"));
+        webView.setBackgroundColor(Color.parseColor("#FFF9F2")); // v2.6 따뜻한 크림 라이트 지도
         webView.setVerticalScrollBarEnabled(false);
         webView.setHorizontalScrollBarEnabled(false);
         webView.addJavascriptInterface(new Bridge(), "Android");
