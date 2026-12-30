@@ -22,8 +22,8 @@ android {
         applicationId 'com.mincheol.metrobusalarm'
         minSdk 24
         targetSdk 36
-        versionCode 23
-        versionName '2.3'
+        versionCode 24
+        versionName '2.4'
 
         buildConfigField "String", "DEFAULT_SEOUL_SUBWAY_API_KEY", "\"${defaultSeoulSubwayApiKey}\""
         buildConfigField "String", "DEFAULT_PUBLIC_DATA_BUS_API_KEY", "\"${defaultPublicDataBusApiKey}\""

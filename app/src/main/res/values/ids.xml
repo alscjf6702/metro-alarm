@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- v2.4: View.setTag(int key, Object tag)의 key는 앱 패키지 ID(0x7f…)를 가진 리소스 ID여야 한다.
+         v2.3은 View.generateViewId()(상위 바이트 0)를 key로 써서 실행 즉시
+         IllegalArgumentException("The key must be an application-specific resource id.")로 크래시했다.
+         이제 아래 앱 리소스 ID를 key로 사용한다. -->
+    <item type="id" name="tag_edge_base_padding" />
+</resources>

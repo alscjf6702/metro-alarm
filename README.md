@@ -1,11 +1,11 @@
-# 타고내림 알림 (Metro & Bus Alarm) v2.3
+# 타고내림 알림 (Metro & Bus Alarm) v2.4
 
 수도권 **지하철 + 버스 + 통합 환승** 이어폰 하차 알림 앱 (Android, Java 네이티브).
 화면이 꺼져 있거나 유튜브·음악을 이어폰으로 듣는 중에도 Foreground Service가 위치를 감시하고,
 환승역/도착역(정류장) **1·2·3역(정류장) 전**에 AudioFocus ducking + 한국어 TTS + 알림음 + 짧은 진동으로 알려 줍니다.
 
-- 패키지: `com.mincheol.metrobusalarm` · versionName `2.3` (versionCode 23) · minSdk 24 / targetSdk 36
-- APK: `downloads/metro-alarm/MetroBusAlarm-v2.3.apk` (GitHub Actions artifact 이름 `metro-bus-alarm-debug-apk`)
+- 패키지: `com.mincheol.metrobusalarm` · versionName `2.4` (versionCode 24) · minSdk 24 / targetSdk 36
+- APK: `downloads/metro-alarm/MetroBusAlarm-v2.4.apk` (GitHub Actions artifact 이름 `metro-bus-alarm-debug-apk`)
 - 저장소: https://github.com/alscjf6702/metro-alarm
 
 ## 주요 기능
@@ -91,9 +91,18 @@ SEOUL_SUBWAY_API_KEY="$SEOUL_SUBWAY_API_KEY" PUBLIC_DATA_BUS_API_KEY="$PUBLIC_DA
   gradle testDebugUnitTest assembleDebug --no-daemon
 ```
 - `BuildConfig.DEFAULT_SEOUL_SUBWAY_API_KEY` / `DEFAULT_PUBLIC_DATA_BUS_API_KEY` 에 주입되고, 값이 있으면 `HAS_SEOUL_SUBWAY_KEY` / `HAS_PUBLIC_DATA_BUS_KEY` 불리언도 true가 된다. 환경변수가 없으면 빈 문자열 → GitHub CI 빌드에는 키가 포함되지 않는다.
-- 단위테스트 **86개** (v2.2까지 71 + v2.3 신규 15: `RegressionV23Test` — 배너 중복 제거 · 실시간 역 기준 ETA 정합성 · 노선도 포커스 범위 · 레이아웃/버스지도 회귀)
+- 단위테스트 **100개** (v2.2까지 71 + v2.3의 15 `RegressionV23Test` + v2.4의 14: `RegressionV24Test` — 실행 크래시 회귀 · 도착 예정 시각 계산/문구 · `LayoutIdConsistencyTest` — layout/·layout-sw600dp/ ↔ Java ID/타입 전수 정적 검증)
 - GitHub Actions 워크플로: `ci/build-apk.yml` → 저장소의 `.github/workflows/build-apk.yml`로 복사하면 푸시 시 자동으로 유닛테스트 + APK 빌드 + artifact 업로드(`metro-bus-alarm-debug-apk`).
   (현재 GitHub App 토큰에 `workflows` 권한이 없어 `.github/workflows` 경로는 API로 커밋할 수 없어 `ci/`에 보관함)
+
+## v2.4 변경 사항 (긴급 크래시 수정 + 실시간 기준 도착 예정 시각)
+- **🚑 v2.3 실행 즉시 크래시 수정**: v2.3은 `EdgeToEdge`에서 루트 패딩을 뷰 태그에 보관하려고 `View.generateViewId()`를 `View.setTag(int, Object)`의 키로 썼다. `generateViewId()`는 상위 바이트가 0인 ID라서 `setTag`가 `IllegalArgumentException: The key must be an application-specific resource id.`를 던져 `MainActivity.onCreate`에서 앱이 즉시 종료됐다(삭제 후 재설치해도 동일). 이제 `res/values/ids.xml`에 선언한 앱 리소스 ID(`R.id.tag_edge_base_padding`)를 키로 쓴다.
+- **⏱ 실시간 기준 도착 예정 시각**: 남은 시간 문구에 현재 시각 기준 예상 도착 시각을 함께 표시한다 — `환승역까지 약 4분 (2정거장) · 19:42 도착 예정`, `도착역까지 약 18분 (9정거장) · 19:56 도착 예정`. 상단 배너 `⏱` 줄, 내 열차 요약 카드 둘째 줄, 컴팩트 배너·전체 화면 상단 바, 모니터 알림에 모두 반영(`EtaCalculator.arrivalClock/withArrival/transferTextAt/destTextAt`, `StatusFormatter.withArrival`).
+  - 기준 시각(anchor)은 기준 역(실시간 열차 위치/GPS 매칭)이 바뀐 순간에만 갱신하므로 역에 정차해 있는 동안 예정 시각이 1분씩 밀리지 않는다.
+  - 공식 시간표 API(`openapi.seoul.go.kr:8088`)는 아직 호출하지 않는다(검증 불가·실패 시 크래시 방지). 실시간 남은 분 + 현재 시각으로 계산하는 순수 함수만 사용한다.
+- **오류 기록 안전장치(`CrashGuard`)**: 실기기 전용 예외가 나면 스택트레이스를 앱 내부 `last_crash.txt`에 남기고 다음 실행 때 "이전 실행 오류 기록" 다이얼로그(복사 가능)로 보여 준다. 시스템 종료 동작은 그대로 유지.
+- **자동 검증 강화**: `LayoutIdConsistencyTest`가 `layout/`·`layout-sw600dp/`와 Java의 `findViewById` ID·캐스트 타입·리소스 참조를 전수 대조하고, `RegressionV24Test`가 이번 크래시 원인과 도착 예정 시각 계산을 검증한다.
+- `versionName "2.4"` · `versionCode 24`.
 
 ## v2.3 변경 사항
 - **내 열차 탭 레이아웃 전면 개편**: 감시 중 배너를 컴팩트 1줄 상태 바(감시 상태 · 위치/남은 시간 요약 · 미니 끄기/종료)로, 남은 시간 카드를 2줄 요약 카드로 압축하고 지도(`MetroMapView`)가 화면의 60~70% 이상(최소 420dp)을 차지하도록 조정. `activity_main`(접힘)과 `layout-sw600dp`(펼침) 모두 대응.

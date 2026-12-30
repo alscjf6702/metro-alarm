@@ -164,7 +164,7 @@ public final class StatusFormatter {
     }
 
     /**
-     * 내 열차 탭 2줄 요약 카드의 둘째 줄: "⏱ 환승 완료 · 도착역까지 약 12분 (6정거장)"
+     * 내 열차 탭 2줄 요약 카드의 둘째 줄: "⏱ 환승 완료 · 도착역까지 약 12분 (6정거장) · 19:56 도착 예정"
      * ETA가 없으면 위치 반영 문구로 대체한다.
      */
     public static String trainDetail(String transfer, String dest, String matchText) {
@@ -172,5 +172,14 @@ public final class StatusFormatter {
         if (!eta.isEmpty()) return "⏱ " + eta;
         String mt = matchText == null ? "" : matchText.trim();
         return mt.isEmpty() ? "" : "📍 " + mt;
+    }
+
+    /**
+     * v2.4: ETA 문구에 실시간 기준 도착 예정 시각(예: "19:56 도착 예정")을 안전하게 붙인다.
+     * 이미 들어 있으면 중복으로 붙이지 않고(방어), 분이 0 이하이거나 시각이 이상하면 원문 그대로 돌려준다.
+     * 예: "도착역까지 약 18분 (9정거장)" → "도착역까지 약 18분 (9정거장) · 19:56 도착 예정"
+     */
+    public static String withArrival(String etaText, long anchorMs, int minutes) {
+        return EtaCalculator.withArrival(etaText, anchorMs, minutes);
     }
 }

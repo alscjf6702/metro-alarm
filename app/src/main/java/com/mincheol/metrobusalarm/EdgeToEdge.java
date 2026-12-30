@@ -19,9 +19,15 @@ import androidx.core.view.WindowInsetsControllerCompat;
  * v2.3: 전체 화면 노선도처럼 기본 가로 패딩을 잠시 0으로 바꿔야 할 때를 위해
  * 기본 패딩 값을 루트 뷰 태그에 보관하고 {@link #updateBasePadding(View, int, int, int, int)}로
  * 바꿀 수 있게 했다. (인셋은 항상 그 위에 더해진다)
+ *
+ * v2.4 크래시 수정: v2.3은 태그 키로 {@code View.generateViewId()}를 썼는데, 그 값은 상위 바이트가 0인
+ * ID(0x00000001~0x00FFFFFF)라서 {@code View.setTag(int, Object)}가
+ * "The key must be an application-specific resource id." {@link IllegalArgumentException}을 던져
+ * 앱이 실행 즉시 종료됐다. 이제 res/values/ids.xml에 선언한 앱 리소스 ID(0x7f…)를 키로 쓴다.
  */
 public final class EdgeToEdge {
-    private static final int BASE_TAG = View.generateViewId();
+    /** View.setTag(int, Object) 키 — 반드시 앱 리소스 ID여야 한다(값이 0x7f…). */
+    private static final int BASE_TAG = R.id.tag_edge_base_padding;
 
     private EdgeToEdge() {
     }
@@ -47,7 +53,8 @@ public final class EdgeToEdge {
         ViewCompat.setOnApplyWindowInsetsListener(root, new OnApplyWindowInsetsListener() {
             @Override
             public WindowInsetsCompat onApplyWindowInsets(View v, WindowInsetsCompat insets) {
-                int[] b = (int[]) v.getTag(BASE_TAG);
+                Object raw = v.getTag(BASE_TAG);
+                int[] b = raw instanceof int[] ? (int[]) raw : null;
                 if (b == null) b = base;
                 Insets bars = insets.getInsets(
                         WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());

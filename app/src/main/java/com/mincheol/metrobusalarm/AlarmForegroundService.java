@@ -93,6 +93,11 @@ public class AlarmForegroundService extends Service {
     private boolean trackerMatchedOnLeg = false;
     /** 현재 구간 감시 시작 시각 (출발역 기준 알림의 출발 판정 타임아웃용) */
     private long legStartMs = 0L;
+    // v2.4: 실시간 기준 도착 예정 시각의 기준 시각(anchor) — 기준 역(leg/stop)이 바뀔 때만 현재 시각으로 갱신한다.
+    //       (정차 중 매 틱마다 now를 더하면 예정 시각이 1분씩 밀리므로)
+    private int etaAnchorLeg = -1;
+    private int etaAnchorStop = -1;
+    private long etaAnchorMs = 0L;
     private boolean livePolling = false;
     private long lastLivePollMs = 0L;
     private volatile LiveResult live;
@@ -193,7 +198,9 @@ public class AlarmForegroundService extends Service {
         matchStopIndex = 0;
         trackerMatchedOnLeg = false;
         legStartMs = System.currentTimeMillis();
-        // 이전 경로의 잔여 진동·TTS가 남아 있으면 새 경로 시작 전에 즉시 정지
+        etaAnchorLeg = -1;
+        etaAnchorStop = -1;
+        etaAnchorMs = 0L;
         try {
             player.stop();
         } catch (Exception ignored) {
@@ -592,8 +599,14 @@ public class AlarmForegroundService extends Service {
         etaStopIdx = Math.max(0, Math.min(leg.stops.size() - 1, etaStopIdx));
         boolean expressTrain = !leg.isBus() && liveFreshNow && live.express;
         EtaCalculator.Eta eta = EtaCalculator.calculate(plan.legs, legIdx, etaStopIdx, expressTrain);
-        String etaTransferText = EtaCalculator.transferText(eta, leg);
-        String etaDestText = EtaCalculator.destText(eta, leg);
+        // v2.4: 실시간 기준 도착 예정 시각 — 기준 역이 바뀐 순간을 anchor로 계산한다.
+        if (etaAnchorLeg != legIdx || etaAnchorStop != etaStopIdx || etaAnchorMs <= 0L) {
+            etaAnchorLeg = legIdx;
+            etaAnchorStop = etaStopIdx;
+            etaAnchorMs = now;
+        }
+        String etaTransferText = EtaCalculator.transferTextAt(eta, leg, etaAnchorMs);
+        String etaDestText = EtaCalculator.destTextAt(eta, leg, etaAnchorMs);
         String matchText = basis.valid ? RouteAutoMatcher.reflectBanner(leg, etaStopIdx) : "";
 
         // 내 열차 마커 좌표·위치 문구: 기준 역이 실시간 위치면 실시간 문구, GPS 자동 매칭이면 GPS 문구
@@ -741,6 +754,9 @@ public class AlarmForegroundService extends Service {
         }
         gate.nextLeg();
         legStartMs = System.currentTimeMillis();
+        etaAnchorLeg = -1;
+        etaAnchorStop = -1;
+        etaAnchorMs = 0L;
         tracker.forceLeg(gate.legIndex(), 0);
         matchStopIndex = 0;
         trackerMatchedOnLeg = false;
@@ -784,6 +800,9 @@ public class AlarmForegroundService extends Service {
         matchStopIndex = 0;
         trackerMatchedOnLeg = false;
         legStartMs = 0L;
+        etaAnchorLeg = -1;
+        etaAnchorStop = -1;
+        etaAnchorMs = 0L;
         live = null;
         AlarmState.running = false;
         AlarmState.alarming = false;

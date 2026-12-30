@@ -2,7 +2,10 @@ package com.mincheol.metrobusalarm.core;
 
 import com.mincheol.metrobusalarm.model.RouteLeg;
 
+import java.util.Calendar;
 import java.util.List;
+import java.util.Locale;
+import java.util.TimeZone;
 
 /**
  * v2.2: 현재 위치(자동 매칭된 역/진행률) 기준으로 환승역·도착역까지 남은 시간을 계산하는 순수 자바 클래스.
@@ -108,5 +111,56 @@ public final class EtaCalculator {
         String target = bus ? "도착 정류장" : "도착역";
         if (e.destStops <= 0) return target + " 도착";
         return target + "까지 약 " + e.destMinutes + "분 (" + e.destStops + unit + ")";
+    }
+
+    // ================= v2.4: 실시간 기준 도착 예정 시각 =================
+    //
+    // 공식 시간표 API(openapi.seoul.go.kr:8088)는 아직 앱에서 호출하지 않는다.
+    // 대신 지금 화면에 보이는 "남은 시간(약 N분)"을 기준 시각(anchor)에 더해 "19:56 도착 예정" 처럼
+    // 도착 예정 시각을 함께 보여 준다. 기준 시각은 서비스가 기준 역이 바뀔 때만 갱신하므로
+    // 열차가 역에 정차해 있는 동안 예정 시각이 1분씩 밀리지 않는다.
+
+    /** 현재 시각(nowMs) + 남은 분(minutes) → "HH:mm" (24시간제, 기기 기본 시간대). 불가능한 값이면 "". */
+    public static String arrivalClock(long nowMs, int minutes) {
+        return arrivalClock(nowMs, minutes, null);
+    }
+
+    /** 시간대를 지정해 계산하는 버전(테스트·결정성용). tz가 null이면 기기 기본 시간대. */
+    public static String arrivalClock(long nowMs, int minutes, TimeZone tz) {
+        if (nowMs <= 0L || minutes <= 0) return "";
+        Calendar cal = Calendar.getInstance(tz == null ? TimeZone.getDefault() : tz, Locale.KOREA);
+        cal.setTimeInMillis(nowMs + minutes * 60000L);
+        return String.format(Locale.US, "%02d:%02d",
+                cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE));
+    }
+
+    /**
+     * 남은 시간 문구 뒤에 도착 예정 시각을 붙인다.
+     * 예: "도착역까지 약 18분 (9정거장)" → "도착역까지 약 18분 (9정거장) · 19:56 도착 예정"
+     * 이미 "도착 예정"이 들어 있거나 분이 0 이하이면 원문 그대로 돌려준다(중복·이상값 방어).
+     */
+    public static String withArrival(String etaText, long nowMs, int minutes) {
+        String base = etaText == null ? "" : etaText.trim();
+        if (base.isEmpty() || base.contains("도착 예정")) return base;
+        String clock = arrivalClock(nowMs, minutes);
+        if (clock.isEmpty()) return base;
+        return base + " · " + clock + " 도착 예정";
+    }
+
+    /** "환승역까지 약 4분 (2정거장) · 19:42 도착 예정" — 기준 시각(anchorMs) 기준의 예상 도착 시각 포함. */
+    public static String transferTextAt(Eta e, RouteLeg curLeg, long anchorMs) {
+        String base = transferText(e, curLeg);
+        if (e == null || !e.valid || base.isEmpty()) return base;
+        if (e.transferPassed && !e.hasTransfer) return base; // "환승 완료"
+        if (!e.hasTransfer || e.transferStops <= 0) return base;
+        return withArrival(base, anchorMs, e.transferMinutes);
+    }
+
+    /** "도착역까지 약 18분 (9정거장) · 19:56 도착 예정" — 기준 시각(anchorMs) 기준의 예상 도착 시각 포함. */
+    public static String destTextAt(Eta e, RouteLeg curLeg, long anchorMs) {
+        String base = destText(e, curLeg);
+        if (e == null || !e.valid || base.isEmpty()) return base;
+        if (e.destStops <= 0) return base; // "도착역 도착"
+        return withArrival(base, anchorMs, e.destMinutes);
     }
 }

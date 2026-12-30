@@ -136,6 +136,7 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        CrashGuard.install(this);
         EdgeToEdge.setUp(this);
         setContentView(R.layout.activity_main);
         EdgeToEdge.applySystemBarPadding(findViewById(R.id.mainRoot));
@@ -157,6 +158,7 @@ public class MainActivity extends AppCompatActivity {
         selectTab(0);
         refreshBanner();
         requestPermissionsIfNeeded();
+        CrashGuard.showLastCrashDialogIfAny(this);
     }
 
     @Override
