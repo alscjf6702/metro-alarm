@@ -26,6 +26,8 @@ import com.mincheol.metrobusalarm.core.AlarmGate;
 import com.mincheol.metrobusalarm.core.AlarmLogic;
 import com.mincheol.metrobusalarm.core.AlarmState;
 import com.mincheol.metrobusalarm.core.AudioAlertPlayer;
+import com.mincheol.metrobusalarm.core.EtaCalculator;
+import com.mincheol.metrobusalarm.core.RouteAutoMatcher;
 import com.mincheol.metrobusalarm.data.AppPrefs;
 import com.mincheol.metrobusalarm.data.SubwayRepository;
 import com.mincheol.metrobusalarm.model.RouteLeg;
@@ -64,6 +66,12 @@ public class AlarmForegroundService extends Service {
         int busLocationNo = -1;
         String text = "";
         long timeMs = 0L;
+        // v2.2: 내 열차 위치(서울 realtimePosition) 상세
+        String trainNo = "";
+        String posStation = "";
+        String posNext = "";
+        String posStatus = "";
+        int posStopIndex = -1;
     }
 
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -76,6 +84,11 @@ public class AlarmForegroundService extends Service {
     private RoutePlan plan;
     /** 구간별 알림 발화 잠금(한 구간 1회 발화 · 같은 구간 재발화 금지) — v2.1 */
     private final AlarmGate gate = new AlarmGate();
+    /** v2.2: GPS 기반 구간·역 자동 매칭 추적기 */
+    private final RouteAutoMatcher.Tracker tracker = new RouteAutoMatcher.Tracker();
+    /** 현재 추적 구간에서 자동 매칭된 역 인덱스 */
+    private int matchStopIndex = 0;
+    private boolean trackerMatchedOnLeg = false;
     /** 현재 구간 감시 시작 시각 (출발역 기준 알림의 출발 판정 타임아웃용) */
     private long legStartMs = 0L;
     private boolean livePolling = false;
@@ -174,6 +187,9 @@ public class AlarmForegroundService extends Service {
         }
         plan = p;
         gate.reset();
+        tracker.reset();
+        matchStopIndex = 0;
+        trackerMatchedOnLeg = false;
         legStartMs = System.currentTimeMillis();
         // 이전 경로의 잔여 진동·TTS가 남아 있으면 새 경로 시작 전에 즉시 정지
         try {
@@ -195,6 +211,15 @@ public class AlarmForegroundService extends Service {
         AlarmState.alarming = false;
         AlarmState.status = statusLine;
         AlarmState.live = "";
+        AlarmState.plan = plan;
+        AlarmState.matchText = "";
+        AlarmState.etaTransfer = "";
+        AlarmState.etaDest = "";
+        AlarmState.curStopIndex = 0;
+        AlarmState.trainPosText = "";
+        AlarmState.myTrainActive = false;
+        AlarmState.myTrainLat = 0.0;
+        AlarmState.myTrainLng = 0.0;
 
         startForegroundCompat(buildMonitorNotification(statusLine));
         startLocationUpdates();
@@ -344,6 +369,37 @@ public class AlarmForegroundService extends Service {
 
     private void tick() {
         if (plan == null) return;
+        final long now = System.currentTimeMillis();
+        final boolean hasFix = hasFreshFix();
+        final double lat = fixLat();
+        final double lng = fixLng();
+        AlarmState.plan = plan;
+
+        // ---------- v2.2: GPS 기반 구간·역 자동 매칭 ----------
+        // 예: 여의도 → 신길 → 병점 경로에서 현재 위치가 영등포·안양이면 1구간(5호선 여의도→신길)을
+        // 건너뛰고 해당 구간(1호선)의 현재 역부터 바로 추적한다 (뒷북 알림 방지).
+        trackerMatchedOnLeg = false;
+        if (hasFix) {
+            RouteAutoMatcher.Match match = tracker.update(plan.legs, lat, lng);
+            if (match.valid() && match.legIndex > gate.legIndex() && !gate.isAlarming()) {
+                gate.jumpTo(match.legIndex);
+                legStartMs = now;
+                live = null;
+                lastLivePollMs = 0L;
+                livePolling = false;
+                lastNotifText = "";
+                if (nm != null) nm.cancel(NOTIF_ALARM);
+                try {
+                    player.stop();
+                } catch (Exception ignored) {
+                }
+            }
+            if (match.valid() && match.legIndex == gate.legIndex()) {
+                matchStopIndex = match.stopIndex;
+                trackerMatchedOnLeg = true;
+            }
+        }
+
         final int legIdx = gate.legIndex();
         if (legIdx >= plan.legs.size()) {
             stopEverything();
@@ -353,13 +409,9 @@ public class AlarmForegroundService extends Service {
         final boolean lastLeg = legIdx == plan.legs.size() - 1;
         final int threshold = lastLeg ? prefs.getDestThreshold() : prefs.getTransferThreshold();
         final double radius = leg.isBus() ? prefs.getBusRadius() : prefs.getSubwayRadius();
-        final boolean hasFix = hasFreshFix();
-        final double lat = fixLat();
-        final double lng = fixLng();
         final AlarmLogic.Progress prog = hasFix ? AlarmLogic.routeProgress(leg.stops, lat, lng) : null;
 
         // 실시간 API 폴링 (15초 간격, 백그라운드 스레드)
-        long now = System.currentTimeMillis();
         if (!gate.isAlarming() && now - lastLivePollMs > LIVE_POLL_MS && !livePolling) {
             startLivePoll(leg, prog, legIdx);
         }
@@ -392,6 +444,7 @@ public class AlarmForegroundService extends Service {
         boolean trigger = false;
         String currentText = "";
         String targetText = "";
+        double displayIdx = -1.0;
         int alight = leg.alightIndex();
         final long legElapsedMs = legStartMs > 0 ? Math.max(0L, now - legStartMs) : 0L;
         final double distToAlight = (hasFix && !leg.stops.isEmpty())
@@ -417,6 +470,7 @@ public class AlarmForegroundService extends Service {
             } else {
                 curIdx = gpsIdx;
             }
+            displayIdx = curIdx;
             boolean expressMode = liveIdxOk && live.express;
             if (expressMode) {
                 int triggerStop = AlarmLogic.expressTriggerIndex(leg, threshold);
@@ -468,6 +522,7 @@ public class AlarmForegroundService extends Service {
             }
         } else {
             // ---------------- 버스 ----------------
+            displayIdx = (prog != null && prog.valid) ? prog.index : -1.0;
             boolean geoAlight = hasFix && AlarmLogic.withinAlightRadius(leg, lat, lng, radius);
             boolean geoBefore = hasFix && leg.stops.size() >= 3
                     && AlarmLogic.shouldTriggerByGeofence(leg.stops, lat, lng, alight, threshold, radius);
@@ -506,10 +561,83 @@ public class AlarmForegroundService extends Service {
             }
         }
 
+        // ---------- v2.2: 남은 시간(ETA) · 위치 매칭 안내 · 내 열차 위치 ----------
+        boolean liveFresh = live != null && live.hasIdx && (now - live.timeMs) < 60000L;
+        int etaStopIdx;
+        if (trackerMatchedOnLeg) {
+            etaStopIdx = matchStopIndex;
+        } else if (liveFresh && live.posStopIndex >= 0) {
+            etaStopIdx = live.posStopIndex;
+        } else {
+            etaStopIdx = displayIdx >= 0 ? (int) Math.floor(displayIdx) : 0;
+        }
+        etaStopIdx = Math.max(0, Math.min(leg.stops.size() - 1, etaStopIdx));
+        boolean expressTrain = !leg.isBus() && liveFresh && live.express;
+        EtaCalculator.Eta eta = EtaCalculator.calculate(plan.legs, legIdx, etaStopIdx, expressTrain);
+        String etaTransferText = EtaCalculator.transferText(eta, leg);
+        String etaDestText = EtaCalculator.destText(eta, leg);
+        String matchText = trackerMatchedOnLeg ? RouteAutoMatcher.reflectBanner(leg, matchStopIndex) : "";
+
+        // 내 열차 마커 좌표·위치 문구: 서울 실시간 열차 위치(realtimePosition) 우선, 없으면 GPS 투영
+        boolean livePos = !leg.isBus() && liveFresh && live.posStopIndex >= 0 && (now - live.timeMs) < 90000L;
+        if (livePos) {
+            double idx = Math.max(0.0, Math.min(leg.stops.size() - 1.0, live.idx));
+            int i0 = (int) Math.floor(idx);
+            int i1 = Math.min(leg.stops.size() - 1, i0 + 1);
+            double f = idx - i0;
+            StopPoint pa = leg.stops.get(i0), pb = leg.stops.get(i1);
+            AlarmState.myTrainLat = pa.lat + (pb.lat - pa.lat) * f;
+            AlarmState.myTrainLng = pa.lng + (pb.lng - pa.lng) * f;
+            AlarmState.myTrainActive = true;
+            String curSt = AlarmLogic.stationWithSuffix(live.posStation, false);
+            String nextSt = AlarmLogic.stationWithSuffix(live.posNext, false);
+            String head = "현재 위치: " + leg.lineLabel() + " " + curSt;
+            if ("도착".equals(live.posStatus) || "진입".equals(live.posStatus)) {
+                AlarmState.trainPosText = head + " " + live.posStatus + " 중";
+            } else if (!nextSt.isEmpty()) {
+                AlarmState.trainPosText = head + " → " + nextSt + " 방향 이동 중";
+            } else {
+                AlarmState.trainPosText = head + " 부근 이동 중";
+            }
+        } else if (trackerMatchedOnLeg && matchStopIndex >= 0 && matchStopIndex < leg.stops.size()) {
+            double idx = displayIdx >= 0 ? displayIdx : matchStopIndex;
+            idx = Math.max(0.0, Math.min(leg.stops.size() - 1.0, idx));
+            int i0 = (int) Math.floor(idx);
+            int i1 = Math.min(leg.stops.size() - 1, i0 + 1);
+            double f = idx - i0;
+            StopPoint pa = leg.stops.get(i0), pb = leg.stops.get(i1);
+            AlarmState.myTrainLat = pa.lat + (pb.lat - pa.lat) * f;
+            AlarmState.myTrainLng = pa.lng + (pb.lng - pa.lng) * f;
+            AlarmState.myTrainActive = true;
+            boolean bus = leg.isBus();
+            String curSt = RouteAutoMatcher.stationLabel(leg.stops.get(matchStopIndex).name, bus);
+            if (matchStopIndex < leg.stops.size() - 1) {
+                String nextSt = RouteAutoMatcher.stationLabel(leg.stops.get(matchStopIndex + 1).name, bus);
+                AlarmState.trainPosText = "현재 위치: " + leg.lineLabel() + " " + curSt + " → " + nextSt + " 방향 이동 중 (GPS)";
+            } else {
+                AlarmState.trainPosText = "현재 위치: " + leg.lineLabel() + " " + curSt + " 도착 (GPS)";
+            }
+        } else {
+            AlarmState.myTrainActive = false;
+            AlarmState.trainPosText = "";
+        }
+        AlarmState.plan = plan;
+        AlarmState.curStopIndex = etaStopIdx;
+        AlarmState.matchText = matchText;
+        AlarmState.etaTransfer = etaTransferText;
+        AlarmState.etaDest = etaDestText;
+
         StringBuilder status = new StringBuilder();
         status.append(leg.lineLabel()).append(" ").append(leg.fromName).append(" → ").append(leg.toName).append("\n");
         if (!currentText.isEmpty()) status.append("현재: ").append(currentText).append(" · ");
         status.append("다음 알림: ").append(targetText);
+        if (!matchText.isEmpty()) status.append("\n").append(matchText);
+        if (!etaTransferText.isEmpty() || !etaDestText.isEmpty()) {
+            status.append("\n⏱ ");
+            if (!etaTransferText.isEmpty()) status.append(etaTransferText);
+            if (!etaTransferText.isEmpty() && !etaDestText.isEmpty()) status.append(" · ");
+            if (!etaDestText.isEmpty()) status.append(etaDestText);
+        }
         if (!leg.isBus() && !prefs.getSeoulKey().isEmpty()) {
             status.append("\n").append(live != null && live.text != null && !live.text.isEmpty() ? live.text : "실시간 확인 중…");
         } else if (leg.isBus() && !prefs.getDataKey().isEmpty()) {
@@ -585,6 +713,9 @@ public class AlarmForegroundService extends Service {
         }
         gate.nextLeg();
         legStartMs = System.currentTimeMillis();
+        tracker.forceLeg(gate.legIndex(), 0);
+        matchStopIndex = 0;
+        trackerMatchedOnLeg = false;
         live = null;
         lastLivePollMs = 0L;
         livePolling = false;
@@ -592,6 +723,12 @@ public class AlarmForegroundService extends Service {
         int legIdx = gate.legIndex();
         AlarmState.legIndex = legIdx;
         AlarmState.alarming = false;
+        AlarmState.matchText = "";
+        AlarmState.etaTransfer = "";
+        AlarmState.etaDest = "";
+        AlarmState.curStopIndex = 0;
+        AlarmState.trainPosText = "";
+        AlarmState.myTrainActive = false;
         String nextName = plan.legs.get(legIdx).lineLabel();
         if (auto) {
             String speech = "다음 구간을 시작합니다. " + nextName + " " + plan.legs.get(legIdx).fromName + "에서 " + plan.legs.get(legIdx).toName + "까지 안내합니다.";
@@ -615,6 +752,9 @@ public class AlarmForegroundService extends Service {
         }
         plan = null;
         gate.reset();
+        tracker.reset();
+        matchStopIndex = 0;
+        trackerMatchedOnLeg = false;
         legStartMs = 0L;
         live = null;
         AlarmState.running = false;
@@ -622,6 +762,15 @@ public class AlarmForegroundService extends Service {
         AlarmState.status = "";
         AlarmState.live = "";
         AlarmState.title = "";
+        AlarmState.plan = null;
+        AlarmState.matchText = "";
+        AlarmState.etaTransfer = "";
+        AlarmState.etaDest = "";
+        AlarmState.curStopIndex = 0;
+        AlarmState.trainPosText = "";
+        AlarmState.myTrainActive = false;
+        AlarmState.myTrainLat = 0.0;
+        AlarmState.myTrainLng = 0.0;
         startedForeground = false;
         stopForeground(true);
         stopSelf();
@@ -703,6 +852,12 @@ public class AlarmForegroundService extends Service {
         }
         r.hasIdx = true;
         r.idx = bestIdx + ("2".equals(best.trainSttus) ? 0.5 : 0.0);
+        // v2.2: 내 열차 위치 마커·문구용 상세 정보
+        r.trainNo = best.trainNo == null ? "" : best.trainNo;
+        r.posStation = best.statnNm == null ? "" : best.statnNm;
+        r.posNext = best.statnTnm == null ? "" : best.statnTnm;
+        r.posStatus = best.statusLabel();
+        r.posStopIndex = bestIdx;
 
         // 교차 확인: 다음 역 도착정보에서 같은 열차번호의 종류(급행/일반)와 종착역 확인
         String typeText = "";

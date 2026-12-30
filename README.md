@@ -1,11 +1,11 @@
-# 타고내림 알림 (Metro & Bus Alarm) v2.1
+# 타고내림 알림 (Metro & Bus Alarm) v2.2
 
 수도권 **지하철 + 버스 + 통합 환승** 이어폰 하차 알림 앱 (Android, Java 네이티브).
 화면이 꺼져 있거나 유튜브·음악을 이어폰으로 듣는 중에도 Foreground Service가 위치를 감시하고,
 환승역/도착역(정류장) **1·2·3역(정류장) 전**에 AudioFocus ducking + 한국어 TTS + 알림음 + 짧은 진동으로 알려 줍니다.
 
-- 패키지: `com.mincheol.metrobusalarm` · versionName `2.1` (versionCode 21) · minSdk 24 / targetSdk 36
-- APK: `downloads/metro-alarm/MetroBusAlarm-v2.1.apk` (GitHub Actions artifact 이름 `metro-bus-alarm-debug-apk`)
+- 패키지: `com.mincheol.metrobusalarm` · versionName `2.2` (versionCode 22) · minSdk 24 / targetSdk 36
+- APK: `downloads/metro-alarm/MetroBusAlarm-v2.2.apk` (GitHub Actions artifact 이름 `metro-bus-alarm-debug-apk`)
 - 저장소: https://github.com/alscjf6702/metro-alarm
 
 ## 주요 기능
@@ -18,6 +18,29 @@
 - **서울 열린데이터광장** `realtimeStationArrival` + `realtimePosition` 연동(키 입력 시)
   - 실시간 열차 위치로 GPS가 끊기는 지하 구간을 보완, 다음 역 도착정보에서 같은 열차번호의 `btrainSttus`(급행/일반)를 교차 확인해 **급행이면 급행 정차역 기준으로 남은 역 수**를 다시 계산
   - 키가 없거나 지하/네트워크 오류 시 **GPS + 역 좌표 지오펜스(250/400/600m)**만으로 동작
+
+### 🚆 내 열차 (v2.2)
+- **인터랙티브 수도권 전체 노선도** (`MetroMapView`, 커스텀 Canvas): 25개 노선 · 656역 좌표를 다크 테마로 표시
+  - 핀치 줌 + 드래그 이동 + 노선 필터 칩(전체 / 내 노선 / 노선별) + `내 열차로 포커스` · `전체 보기`
+  - 현재 내 경로 구간(탑승 노선·환승역·도착역)은 밝게 하이라이트, 나머지 노선은 은은하게
+  - 탭한 역 이름·환승 노선 표시
+- **내 열차 위치 실시간 마커**: 서울 `realtimePosition` + GPS 하이브리드, 노선도 위 펄스 애니메이션 마커와 `현재 위치: 1호선 영등포역 → 신도림 방향 이동 중` 문구
+  - 경로 시작 전/GPS 없음: `경로를 시작하거나 GPS를 켜면 내 열차 위치가 표시돼요` 안내 (노선도 탐색은 자유)
+- **환승역·도착역까지 남은 시간 카운트다운** (`EtaCalculator`): `환승역까지 약 N분 (X정거장)` · `도착역까지 약 M분 (Y정거장)`
+  - 남은 정거장 × 역간 소요시간(일반 2분 · 급행 1.75분 · 버스 1분) + 환승 도보 여유 3분 30초, 이미 환승을 지났으면 `환승 완료` 표시
+  - 내 열차 화면 상단 카드와 진행 중 알림 배너에 크게 표시
+
+### 📍 현재 위치 자동 매칭 (v2.2)
+- 경로를 시작하거나 진행 중일 때 GPS 위치로 **경로의 모든 구간 역(정류장)을 비교**해 가장 가까운 역(1.5km 이내)을 자동 선택 (`RouteAutoMatcher`)
+  - 예: `5호선 여의도 → 신길` → `1호선 신길 → 병점` 경로에서 현재 위치가 영등포·안양이면 1구간을 건너뛰고 **1호선 현재 역부터 바로 추적** (뒷북 알림 차단)
+  - 환승역처럼 두 구간이 같은 좌표면 진행 방향(뒤쪽) 구간을 선택
+  - GPS 일시 튐 방지: 구간 전환은 연속 2회 확인 후 확정, 같은 구간에서 역 인덱스는 뒤로 가지 않음, 지나온 구간으로 되돌아가지 않음
+  - 상단 배너·알림에 `현재 위치 반영: 1호선 영등포역 → 병점역 (남은 12역)` 표시
+  - 기존 수동 `다음 구간 시작` 버튼은 그대로 유지
+
+### 🕒 지하철 역 실시간 도착정보 (v2.2)
+- 지하철 탭에서 출발역/도착역을 선택하면 서울 열린데이터광장 `realtimeStationArrival`로 상행/하행·방면별 `곧 도착` · `약 3분 후 (2전역)` · 급행/일반을 카드에 표시 (새로고침 버튼 포함)
+- API 실패·미지원 노선·키 없음 시 안내 문구만 표시 (크래시 없음)
 
 ### 🚌 버스
 - **경기도 GBIS**(`busarrivalservice/v2`, `busrouteservice/v2`, `busstationservice/v2`, `buslocationservice/v2`) + **서울시 버스**(`arrive`, `busRouteInfo`, `stationinfo`, `buspos`) — 공공데이터포털 인증키 1개
@@ -52,10 +75,23 @@
 
 ## 빌드
 ```bash
-gradle testDebugUnitTest assembleDebug
+# API 키 2종은 빌드 시 환경변수로만 주입한다 (파일·소스·커밋에 키 원문 금지)
+SEOUL_SUBWAY_API_KEY="$SEOUL_SUBWAY_API_KEY" PUBLIC_DATA_BUS_API_KEY="$PUBLIC_DATA_BUS_API_KEY" \
+  gradle testDebugUnitTest assembleDebug --no-daemon
 ```
+- `BuildConfig.DEFAULT_SEOUL_SUBWAY_API_KEY` / `DEFAULT_PUBLIC_DATA_BUS_API_KEY` 에 주입되고, 값이 있으면 `HAS_SEOUL_SUBWAY_KEY` / `HAS_PUBLIC_DATA_BUS_KEY` 불리언도 true가 된다. 환경변수가 없으면 빈 문자열 → GitHub CI 빌드에는 키가 포함되지 않는다.
+- 단위테스트 71개 (기존 43 + v2.2 신규 28: `RouteAutoMatcherTest` 16 · `EtaCalculatorTest` 7 · `BuildConfigAndApiTest` 5)
 - GitHub Actions 워크플로: `ci/build-apk.yml` → 저장소의 `.github/workflows/build-apk.yml`로 복사하면 푸시 시 자동으로 유닛테스트 + APK 빌드 + artifact 업로드(`metro-bus-alarm-debug-apk`).
   (현재 GitHub App 토큰에 `workflows` 권한이 없어 `.github/workflows` 경로는 API로 커밋할 수 없어 `ci/`에 보관함)
+
+## v2.2 변경 사항
+- **API 키 2종 내장**: `SEOUL_SUBWAY_API_KEY` · `PUBLIC_DATA_BUS_API_KEY`를 빌드 시 `BuildConfig` 기본값으로 주입해 개인용 APK에 내장(사용자가 설정에서 저장한 키가 있으면 그 키 우선, 설정 화면에는 키 원문 없이 상태만 표시).
+- **서울 버스 API URL 수정**: `ws.bus.go.kr`은 `:443(https)` 타임아웃·`:80(http)` 정상 XML 응답(실측) → `BusApi.SEOUL`을 `http://ws.bus.go.kr/api/rest/`로 수정 (`usesCleartextTraffic="true"` 확인). 서울 열린데이터광장 API도 http를 먼저 시도하고 https로 폴백.
+- **현재 위치(GPS) 기반 구간·역 자동 매칭** (`core/RouteAutoMatcher.java`): 중간 역(영등포·안양 등)에서 시작해도 해당 구간의 현재 역부터 추적, GPS 튐 방지는 연속 확인·단조 증가.
+- **`내 열차` 탭 추가**(`지하철 | 버스 | 내 경로 | 내 열차` 4탭, 폴드8 접힘 폭에서도 잘림 없게 12sp 단일 줄 · 펼침 레이아웃은 좌측 3탭 + 우측 내 경로): 전체 노선도 커스텀 뷰, 필터 칩, 내 열차 포커스, 펄스 마커, 환승/도착 남은 시간 카드·배너.
+- **지하철 탭 실시간 도착정보 카드**: 역 선택 시 `곧 도착 / 약 N분 후 (M전역)` 표시.
+- 상단 배너에 `⏱ 환승역까지 약 N분 (X정거장) · 도착역까지 약 M분 (Y정거장)` 과 `📍 현재 위치 반영: …` 줄 추가 (모니터 알림 텍스트에도 포함).
+- v2.1 기능(진동 1회 제한·`AlarmGate` 중복 발화 잠금·`originDepartureGate`·Edge-to-Edge 인셋) 유지.
 
 ## v2.1 변경 사항
 - **진동 무한 반복 수정**: 기본 진동을 짧은 3펄스 1회 패턴(`repeat = -1`)으로 바꿈. 설정의 "알람 진동 반복"은 새 키(`vibrate_repeat_v21`)로 기본 OFF이며, 켜도 최대 2회만 울리고 자동 정지.

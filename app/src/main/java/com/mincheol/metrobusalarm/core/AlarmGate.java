@@ -56,4 +56,15 @@ public class AlarmGate {
         fired = false;
         alarming = false;
     }
+
+    /**
+     * v2.2: GPS 자동 매칭으로 이미 지나온 구간을 건너뛰어 특정 구간으로 바로 이동한다.
+     * 새 구간에 대해 다시 1회 발화할 수 있다 (뒷북 알림 방지).
+     */
+    public void jumpTo(int newLegIndex) {
+        if (newLegIndex <= legIndex) return;
+        legIndex = newLegIndex;
+        fired = false;
+        alarming = false;
+    }
 }

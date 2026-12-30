@@ -19,7 +19,8 @@ import java.util.List;
  * - realtimePosition (노선별 실시간 열차위치)
  */
 public class SeoulSubwayApi {
-    private static final String BASE = "https://swopenapi.seoul.go.kr/api/subway/";
+    // v2.2: swopenapi는 https가 막히는 망이 있어(실측 https 타임아웃, http 정상) HTTP를 먼저 시도한다.
+    private static final String BASE = "http://swopenapi.seoul.go.kr/api/subway/";
 
     public static class Arrival {
         public String subwayId = "";
@@ -42,6 +43,49 @@ public class SeoulSubwayApi {
         public String typeLabel() {
             if (btrainSttus == null || btrainSttus.isEmpty()) return "일반";
             return btrainSttus;
+        }
+
+        /** arvlMsg2의 "[N]번째 전역" 또는 "N번째 전역"에서 N을 꺼낸다 (없으면 0). */
+        public int stationsBefore() {
+            String m = arvlMsg2 == null ? "" : arvlMsg2;
+            java.util.regex.Matcher mt = java.util.regex.Pattern.compile("\\[?(\\d+)\\]?\\s*번째\\s*전역").matcher(m);
+            if (mt.find()) {
+                try {
+                    return Integer.parseInt(mt.group(1));
+                } catch (Exception ignored) {
+                }
+            }
+            return 0;
+        }
+
+        /** barvlDt(초) 기준 남은 분(올림). 없으면 0. */
+        public int etaMinutes() {
+            try {
+                int sec = Integer.parseInt(barvlDt == null ? "" : barvlDt.trim());
+                if (sec > 0) return (sec + 59) / 60;
+            } catch (Exception ignored) {
+            }
+            return 0;
+        }
+
+        /**
+         * 카드에 표시할 한 줄 요약: "곧 도착" · "약 3분 후 (2전역)" 등.
+         * - barvlDt(초)가 있으면 그 값으로 분을 계산
+         * - 없으면 N번째 전역 × 약 1.5분
+         */
+        public String arrivalSummary() {
+            String msg = arvlMsg2 == null ? "" : arvlMsg2.trim();
+            int before = stationsBefore();
+            if (before <= 0 && (msg.contains("전역 도착") || msg.contains("전역 진입"))) before = 1;
+            if (before <= 0) {
+                if ("1".equals(arvlCd) || "0".equals(arvlCd) || msg.contains("도착") || msg.contains("진입")) {
+                    return "곧 도착";
+                }
+                return msg.isEmpty() ? "도착 정보 없음" : msg;
+            }
+            int min = etaMinutes();
+            if (min <= 0) min = (int) Math.ceil(before * 1.5);
+            return "약 " + min + "분 후 (" + before + "전역)";
         }
     }
 
@@ -73,9 +117,14 @@ public class SeoulSubwayApi {
         }
     }
 
-    /** HTTPS 우선 시도, 실패 시 HTTP 폴백 (swopenapi는 http 호출이 일반적). */
+    /**
+     * 인자로 받은 URL을 먼저 시도하고, 실패하면 반대 스킴(http↔https)으로 폴백한다.
+     * v2.2: BASE가 http이므로 swopenapi는 http 먼저, 다른 https API는 https 먼저 시도된다.
+     */
     public static String httpGet(String urlStr) throws IOException {
-        String[] urls = {urlStr, urlStr.replace("https://", "http://")};
+        String alt = urlStr.startsWith("https://") ? urlStr.replace("https://", "http://")
+                : (urlStr.startsWith("http://") ? urlStr.replace("http://", "https://") : urlStr);
+        String[] urls = alt.equals(urlStr) ? new String[]{urlStr} : new String[]{urlStr, alt};
         IOException last = null;
         for (String u : urls) {
             HttpURLConnection conn = null;

@@ -44,6 +44,8 @@ public class SubwayRepository {
         public int subwayId = 0;
         public Set<String> expressStops = new HashSet<>();
         public List<String> stations = new ArrayList<>();
+        /** v2.2 노선도 그리기용: 지선별 역 순서 (각 지선 = 운행 순서대로 나열한 역 이름 목록). */
+        public List<List<String>> branches = new ArrayList<>();
     }
 
     private static class Edge {
@@ -148,6 +150,7 @@ public class SubwayRepository {
                         if (ss == null) continue;
                         List<String> seq = new ArrayList<>();
                         for (int k = 0; k < ss.length(); k++) seq.add(ss.getString(k));
+                        li.branches.add(seq);
                         for (int k = 0; k < seq.size(); k++) {
                             if (!li.stations.contains(seq.get(k))) li.stations.add(seq.get(k));
                             if (k == 0) continue;
@@ -243,6 +246,18 @@ public class SubwayRepository {
 
     public Map<String, LineInfo> getLines() {
         return lines;
+    }
+
+    /** 전체 역 목록 (이름순, 좌표 포함) — v2.2 노선도용. */
+    public List<StationInfo> getAllStations() {
+        return ordered;
+    }
+
+    /** 해당 역이 속한 노선 중 하나의 LineInfo (없으면 null). */
+    public LineInfo primaryLineOf(String stationName) {
+        StationInfo si = stations.get(stationName);
+        if (si == null || si.lineIds.isEmpty()) return null;
+        return lines.get(si.lineIds.get(0));
     }
 
     public boolean hasStation(String name) {

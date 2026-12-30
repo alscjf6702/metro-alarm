@@ -28,7 +28,8 @@ import javax.xml.parsers.DocumentBuilderFactory;
  */
 public class BusApi {
     private static final String GBIS = "https://apis.data.go.kr/6410000/";
-    private static final String SEOUL = "https://ws.bus.go.kr/api/rest/";
+    // v2.2: 서울 버스 API는 :443(https) 타임아웃, :80(http) 정상 XML 응답 (실측) → HTTP 사용
+    private static final String SEOUL = "http://ws.bus.go.kr/api/rest/";
 
     public static class BusArrival {
         public String routeId = "";
